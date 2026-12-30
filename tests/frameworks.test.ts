@@ -121,7 +121,7 @@ describe.each(Object.entries(frameworks))('%s: the log of the framework', (name,
     });
 });
 
-describe.each(Object.entries(frameworks))('%s', (_name, start) => {
+describe.each(Object.entries(frameworks))('%s', (name, start) => {
     it('sends an HttpError: status, message, headers, request id', async () => {
         const send = await start({ fail: () => { throw HttpError.tooManyRequests('Slow down', 7); } });
         const res = await send('/fail', { headers: { 'x-request-id': 'r-1' } });
@@ -139,6 +139,14 @@ describe.each(Object.entries(frameworks))('%s', (_name, start) => {
         const send = await start({ fail: (setHeader) => { setHeader('Retry-After', '7'); throw new PlanLimit(429); } });
         const res = await send('/fail');
         expect([res.status, res.headers.get('x-plan'), res.headers.get('retry-after'), res.json.retry_after]).toEqual([429, 'free', '7', 7]);
+    });
+
+    it('sends application/problem+json when the kit is in problem format', async () => {
+        const send = await start({ config: { format: 'problem' }, fail: () => { throw HttpError.notFound('No such order'); } });
+        const res = await send('/fail');
+        // JSON has no charset. Express adds one to whatever it sends.
+        expect(res.headers.get('content-type')).toBe(/express/.test(name) ? 'application/problem+json; charset=utf-8' : 'application/problem+json');
+        expect(res).toMatchObject({ status: 404, json: { status: 404, title: 'Not Found', detail: 'No such order' } });
     });
 
     it('hides an unknown error, and gives it to onError', async () => {
@@ -623,6 +631,35 @@ describe("the framework's own request id", () => {
         expect(await id()).toBe('hono-id');
         expect(await id('theirs')).toBe('theirs');
         expect(await id('not <acceptable>')).toBe('hono-id'); // what the log has
+    });
+});
+
+describe.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: a handler that writes to the raw response', (_name, App) => {
+    const onError = vi.fn();
+    const start = async (fail: (ctx: Koa.Context) => void) => {
+        const app = new App();
+        app.use(createApi().koa.errorHandler({ onError }));
+        app.use(async (ctx) => { fail(ctx); throw new Error('boom'); });
+        onError.mockClear();
+        return serve(app.callback());
+    };
+
+    it('and fails half way: the answer is cut, not completed with an error', async () => {
+        const send = await start((ctx) => { ctx.res.write('half'); });
+        await expect(send('/')).rejects.toThrow();
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'boom' }), undefined);
+    });
+
+    it('and fails after ending it: the answer arrives whole', async () => {
+        const page = 'a'.repeat(3_000_000); // more than the socket takes at once
+        const send = await start((ctx) => { ctx.respond = false; ctx.res.end(page); });
+        expect((await send('/')).text).toHaveLength(page.length);
+        expect(onError).toHaveBeenCalledOnce();
+    });
+
+    it('and fails before writing: the error is still answered', async () => {
+        const send = await start((ctx) => { ctx.respond = false; });
+        expect(await send('/')).toMatchObject({ status: 500, json: { status_code: 500 } });
     });
 });
 

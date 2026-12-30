@@ -34,6 +34,7 @@ export interface KoaLikeContext {
     request?: { headers?: Record<string, unknown> };
     response?: { get(name: string): unknown };
     req?: { aborted?: boolean };
+    res?: { writableEnded?: boolean; destroy?(): unknown };
     app?: { emit?(event: string, ...args: any[]): unknown };
     set(name: string, value: string): void;
     remove?(name: string): void;
@@ -61,12 +62,21 @@ export function koaErrorHandler(options: AdapterOptions = {}) {
                 log: (error) => ctx.app?.emit?.('error', error, ctx),
             }, options);
 
+            if (ctx.headerSent) {
+                // An error added to what has left would make a corrupt body that looks complete.
+                // Cut it, unless the handler has already ended it.
+                if (!ctx.res?.writableEnded) ctx.res?.destroy?.();
+                return;
+            }
+
+            ctx.respond = true; // a handler that took over the raw response did not answer
             ctx.status = payload.status;
+            ctx.body = payload.body;
+            // After the body: given an object, Koa 2 sets the type to application/json again.
             ctx.set('Content-Type', payload.contentType);
             for (const [name, value] of Object.entries(payload.headers)) {
                 ctx.set(name, value);
             }
-            ctx.body = payload.body;
         }
     };
 }
