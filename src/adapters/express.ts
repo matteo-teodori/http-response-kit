@@ -18,7 +18,7 @@
  */
 
 import { HttpError } from '../errors/HttpError';
-import { buildErrorPayload, extractRequestId, type AdapterOptions } from './shared';
+import { buildErrorPayload, extractRequestId, logToConsole, type AdapterOptions } from './shared';
 
 /** Minimal structural view of an Express request */
 export interface ExpressLikeRequest {
@@ -27,6 +27,7 @@ export interface ExpressLikeRequest {
     originalUrl?: string;
     url?: string;
     aborted?: boolean;
+    app?: { get?(setting: string): any };
 }
 
 /** Minimal structural view of an Express response */
@@ -65,6 +66,8 @@ export function errorHandler(options: AdapterOptions = {}): ExpressErrorHandler 
             getHeader: (name) => res.getHeader?.(name),
             // The router's mark on a path parameter that does not decode. Bodies have `expose`.
             isNative: ({ name, status }) => name === 'URIError' && status === 400,
+            // As Express itself, which says nothing when the `env` of the app is "test".
+            log: (error) => { if (req.app?.get?.('env') !== 'test') logToConsole(error); },
         }, options);
 
         res.setHeader('Content-Type', payload.contentType);

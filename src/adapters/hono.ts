@@ -15,7 +15,7 @@
  * @module adapters/hono
  */
 
-import { buildErrorPayload, extractRequestId, type AdapterOptions } from './shared';
+import { buildErrorPayload, extractRequestId, logToConsole, type AdapterOptions } from './shared';
 
 /** Minimal structural view of a Hono context */
 export interface HonoLikeContext {
@@ -37,6 +37,7 @@ export function honoErrorHandler(options: AdapterOptions = {}) {
             // An HTTPException, recognized as Hono's own handler does. Its headers are in its `res`.
             isNative: ({ getResponse }) => typeof getResponse === 'function',
             nativeHeaders: ({ res }) => (res as { headers?: unknown } | undefined)?.headers,
+            log: logToConsole,
         }, options);
 
         return c.json(payload.body, payload.status, {

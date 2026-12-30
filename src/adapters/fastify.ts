@@ -28,6 +28,7 @@ export interface FastifyLikeRequest {
     /** Fastify's own request id */
     id?: string | number;
     raw?: { aborted?: boolean };
+    log?: { error(details: object, message: string): void };
 }
 
 /** Minimal structural view of a Fastify reply */
@@ -79,6 +80,7 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         // documentation tells a content type parser to report a bad body.
         isNative: ({ name, status, statusCode }) =>
             /^Fastify/.test(String(name)) || (name === 'SyntaxError' && statusCode === 400 && status === undefined),
+        log: (err) => request.log?.error({ err }, err.message),
     }, options);
 
     reply.status(payload.status);

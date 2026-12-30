@@ -26,6 +26,7 @@ export interface KoaLikeContext {
     request?: { headers?: Record<string, unknown> };
     response?: { get(name: string): unknown };
     req?: { aborted?: boolean };
+    app?: { emit?(event: string, ...args: any[]): unknown };
     set(name: string, value: string): void;
 }
 
@@ -45,6 +46,9 @@ export function koaErrorHandler(options: AdapterOptions = {}) {
                 // co-body's mark on a body that does not parse. A SyntaxError with a status proves
                 // nothing by itself: superagent makes one of an upstream's answer.
                 isNative: ({ name, status, body }) => name === 'SyntaxError' && status === 400 && typeof body === 'string',
+                // Ours rather than the original: Koa's listener ignores errors that have `status: 404`
+                // or `expose: true`, and an upstream's error can have both.
+                log: (error) => ctx.app?.emit?.('error', error, ctx),
             }, options);
 
             ctx.status = payload.status;

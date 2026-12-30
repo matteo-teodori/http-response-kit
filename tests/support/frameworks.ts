@@ -83,7 +83,8 @@ const onHono = (App: typeof Hono) => async (setup: Setup): Promise<Send> => {
 
 const onFastify = async (setup: Setup): Promise<Send> => {
     const { api, options } = bind(setup);
-    const app = Fastify();
+    // Its log goes to console.error, where the other frameworks write theirs.
+    const app = Fastify({ logger: { level: 'error', stream: { write: (line: string) => { console.error(line); } } } });
     app.setErrorHandler(api.fastify.errorHandler(options));
     app.setNotFoundHandler(api.fastify.notFoundHandler(options));
     app.get('/fail', async (_request, reply) => { await setup.fail?.((name, value) => { reply.header(name, value); }); });

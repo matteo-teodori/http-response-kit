@@ -237,8 +237,10 @@ app.get('/users/:id', asyncHandler(async (req: any, res: any) => {
 ```
 
 Every adapter: sets error headers (`Retry-After`, ...), extracts `x-request-id`
-(configurable) and echoes it as `request_id`, supports an `onError` logging hook,
-and emits Problem Details when `format: 'problem'` is configured. The Fastify
+(configurable) and echoes it as `request_id`, and emits Problem Details when
+`format: 'problem'` is configured. `onError` is called with every error. Without it, or
+if it fails, unexpected errors go to the framework's own log: `request.log` on Fastify,
+the `error` event on Koa, `console.error` on Express and Hono. The Fastify
 adapter maps schema-validation errors to **422** by default (aligned with
 `HttpError.validation()`); pass `validationStatus: 400` to restore Bad Request.
 

@@ -20,9 +20,10 @@ export interface AdapterOptions {
     /** Request header carrying the correlation id (default: "x-request-id") */
     requestIdHeader?: string;
     /**
-     * Called with every handled error — hook your logger here. One that throws or
-     * rejects never affects the answer: the kit's `onHookError` is told or, without
-     * it, `console.error`.
+     * Called with every handled error — hook your logger here. Without it, unexpected
+     * errors go to the framework's own error log. One that throws or rejects never
+     * affects the answer: the kit's `onHookError` is told or, without it, `console.error`,
+     * and the error is logged as if there were no hook.
      */
     onError?: (error: HttpError, requestId?: string) => void;
     /** Override stack inclusion (default: kit dev mode) */
@@ -57,6 +58,8 @@ export interface Exchange {
     isNative(error: ForeignError): boolean;
     /** The headers of a native error, where they are not in its `headers` */
     nativeHeaders?(error: ForeignError): unknown;
+    /** The framework's own error log */
+    log(error: HttpError): void;
 }
 
 /** Normalized payload ready to be sent by any framework */
@@ -106,20 +109,21 @@ const toConsole = (hook: string, cause: unknown): void =>
     console.error(`[http-response-kit] ${hook}:`, (cause as Error | undefined)?.stack ?? cause);
 
 /**
- * Run the logging hook. One that fails, even later as a rejected promise (`=> void` accepts
- * async functions), must neither replace the answer nor end the process. It must not go
- * unseen either: a logger that is broken takes every error with it.
+ * The error log of a framework that has only the console: the stack, then the causes. Not the
+ * object, because an SDK's error also shows the request it made, API key included.
  */
-async function notify(kit: ResponseKit, hook: () => unknown): Promise<void> {
+export function logToConsole(error: HttpError): void {
+    // A wrapped error has the stack of its first cause, which is then already there.
+    const causes = error.getCauseChain().slice(error.stack === error.cause?.stack ? 1 : 0);
+    console.error([error.stack, ...causes].join('\n  caused by '));
+}
+
+/** Run a logging hook. One that throws, or rejects later, never affects the answer or the process. */
+function notify(hook: () => unknown, onFailure: (cause: unknown) => void): void {
     try {
-        await hook();
+        Promise.resolve(hook()).catch(onFailure);
     } catch (cause) {
-        const { onHookError = toConsole } = kit.getConfig();
-        try {
-            await onHookError('onError', cause);
-        } catch {
-            /* a throwing error reporter is swallowed on purpose */
-        }
+        onFailure(cause);
     }
 }
 
@@ -138,9 +142,24 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
         // A getter that throws, a revoked Proxy.
         error = new HttpError(500, { message: 'A value that cannot be read was thrown' });
     }
-    const useProblem = options.problem ?? kit.getConfig().format === 'problem';
+    const { format, onHookError = toConsole } = kit.getConfig();
+    const useProblem = options.problem ?? format === 'problem';
 
-    void notify(kit, () => options.onError?.(error, requestId));
+    // Unexpected is a 5xx, and also the failure that comes after the handler has set a 4xx.
+    const isUnexpected =
+        error.isServerError() || (error !== err && claimedStatus(err) !== error.code && !exchange.aborted);
+    const report = (hook: string, cause: unknown): void =>
+        notify(() => onHookError(hook, cause), () => { /* a reporter that fails is swallowed on purpose */ });
+    const log = (): void => {
+        if (isUnexpected) notify(() => exchange.log(error), (cause) => report('onError', cause));
+    };
+    const { onError } = options;
+    if (onError) {
+        // A hook that fails is most often a log service that is down: the error must not go with it.
+        notify(() => onError(error, requestId), (cause) => { report('onError', cause); log(); });
+    } else {
+        log();
+    }
 
     const delay = delayOf(error, exchange);
     const output = {

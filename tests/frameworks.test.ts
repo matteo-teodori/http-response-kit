@@ -2,7 +2,7 @@
  * What every adapter promises, checked on every supported framework (see
  * tests/support/frameworks.ts for why mocks are not enough).
  */
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import diagnostics from 'node:diagnostics_channel';
 import net from 'node:net';
@@ -18,7 +18,7 @@ import Koa from 'koa';
 import { createApi } from '../src/api';
 import { HttpError } from '../src/errors/HttpError';
 import { believed, refused, refusedJson } from './support/foreign-errors';
-import { express4, frameworks, Koa2, listen, serve } from './support/frameworks';
+import { express4, frameworks, Koa2, listen, serve, type Setup } from './support/frameworks';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -65,6 +65,58 @@ describe.each(Object.entries(frameworks))('%s: which statuses reach the client',
         ));
         const send = await start({ fail: () => { throw broken; } });
         expect(await send('/fail')).toMatchObject({ status: 500, json: { success: false, status_code: 500 } });
+    });
+});
+
+describe.each(Object.entries(frameworks))('%s: the log of the framework', (name, start) => {
+    afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+    /** What the framework logged for one failing request */
+    const logged = async (setup: Setup, env = 'production'): Promise<string> => {
+        vi.stubEnv('NODE_ENV', env);
+        const log = vi.spyOn(console, 'error').mockImplementation(() => undefined).mockClear();
+        await (await start(setup))('/fail');
+        await settle();
+        return log.mock.calls.join('\n');
+    };
+    const boom = () => { throw new Error('orders table is gone', { cause: new Error('disk failure') }); };
+
+    it('gets an unexpected error when there is no onError, and only then', async () => {
+        const log = await logged({ options: {}, fail: boom });
+        expect(log).toContain('orders table is gone');
+        expect(log).toContain('frameworks.test.ts'); // the line that failed
+        expect(await logged({ fail: boom })).toBe('');
+        expect(await logged({ options: {}, fail: () => { throw HttpError.notFound(); } })).toBe('');
+        expect(await logged({ options: {}, fail: () => { throw createError(400, 'Bad JSON'); } })).toBe('');
+    });
+
+    if (/express|hono/.test(name)) {
+        it('is the console, where each error of the chain is printed once', async () => {
+            const log = await logged({ options: {}, fail: boom });
+            expect(log.match(/orders table is gone/g)).toHaveLength(1);
+            expect(log).toContain('caused by Error: disk failure');
+        });
+    }
+
+    if (/express/.test(name)) {
+        it('is silent when NODE_ENV is "test", as in Express itself', async () => {
+            expect(await logged({ options: {}, fail: boom }, 'test')).toBe('');
+        });
+    }
+
+    it("gets an upstream's 404 too, which Koa's own listener skips", async () => {
+        const upstream = Object.assign(new Error('no such customer'), { status: 404 });
+        expect(await logged({ options: {}, fail: () => { throw upstream; } })).toContain('no such customer');
+    });
+
+    it('does not get the request that an SDK keeps on its error, API key included', async () => {
+        const sdkError = Object.assign(new Error('Request failed'), { config: { headers: { Authorization: 'Bearer secret' } } });
+        expect(await logged({ options: {}, fail: () => { throw sdkError; } })).not.toContain('secret');
+    });
+
+    it('gets the error when the onError hook fails', async () => {
+        const onError = async () => { throw new Error('log service down'); };
+        expect(await logged({ options: { onError }, fail: boom })).toContain('orders table is gone');
     });
 });
 
@@ -289,6 +341,17 @@ describe('our own response is a proof too', () => {
         expect(res.text).not.toContain('secret');
         expect((await send('/down')).headers.get('retry-after')).toBeNull(); // no delay is made up
         expect((await send('/declared')).status).toBe(409); // what an error declares comes first
+    });
+
+    it('a failure after that is still logged: nobody chose a 404 for a TypeError, or for the 401 of an upstream', async () => {
+        for (const failure of [new TypeError('order is undefined'), Object.assign(new Error('key expired'), { statusCode: 401 })]) {
+            const lines: string[] = [];
+            const app = Fastify({ logger: { stream: { write: (line: string) => { lines.push(line); } } } });
+            app.setErrorHandler(createApi().fastify.errorHandler());
+            app.get('/', async (_request, reply) => { reply.code(404); throw failure; });
+            expect((await app.inject('/')).statusCode).toBe(404);
+            expect(lines.join('')).toContain(failure.message);
+        }
     });
 
     it('fastify 5: but not the status that Fastify itself copies there for a diagnostics subscriber, such as Sentry', async () => {
