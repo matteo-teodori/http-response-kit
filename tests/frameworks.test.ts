@@ -5,9 +5,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import express from 'express';
+import Fastify from 'fastify';
+import Koa from 'koa';
 import { createApi } from '../src/api';
 import { HttpError } from '../src/errors/HttpError';
-import { express4, frameworks, serve } from './support/frameworks';
+import { express4, frameworks, Koa2, serve } from './support/frameworks';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -53,5 +55,30 @@ describe.each([['express 4', express4], ['express 5', express]])('%s: asyncHandl
         const res = await (await serve(app))('/admin');
         expect(res.status).toBe(500);
         expect(res.text).not.toContain('secret');
+    });
+});
+
+describe('an HttpError where our handler is not in charge keeps its status', () => {
+    const notFound = (): never => { throw HttpError.notFound('No such order'); };
+
+    it.each([['express 4', express4], ['express 5', express]])('%s', async (_name, create) => {
+        const app = create().set('env', 'test'); // Express does not log then
+        app.get('/', notFound);
+        expect((await (await serve(app))('/')).status).toBe(404);
+    });
+
+    it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s', async (_name, App) => {
+        const app = new App();
+        app.use(notFound);
+        expect(await (await serve(app.callback()))('/')).toMatchObject({ status: 404, text: 'No such order' });
+    });
+
+    it('fastify 5, also for the onError hooks of monitoring agents', async () => {
+        const app = Fastify();
+        const seen: unknown[] = [];
+        app.addHook('onError', async (_request, _reply, error) => { seen.push(error.statusCode); });
+        app.get('/', async () => notFound());
+        expect((await app.inject('/')).statusCode).toBe(404);
+        expect(seen).toEqual([404]);
     });
 });

@@ -143,6 +143,13 @@ export class HttpError extends Error {
     /** HTTP status code */
     readonly code: number;
 
+    /**
+     * Same as `code`, under the two names that frameworks, `http-errors` and error trackers
+     * read. Plain properties rather than getters: Koa assigns `err.status`.
+     */
+    readonly status: number;
+    readonly statusCode: number;
+
     /** Lowercase error type identifier */
     readonly type: string;
 
@@ -195,6 +202,8 @@ export class HttpError extends Error {
 
         this.name = 'HttpError';
         this.code = errorInfo.code;
+        this.status = errorInfo.code;
+        this.statusCode = errorInfo.code;
         this.type = errorInfo.type;
         this.title = errorInfo.title;
         this.details = errorInfo.details;
