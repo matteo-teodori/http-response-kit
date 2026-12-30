@@ -137,9 +137,11 @@ status instead of a generic 500:
 
 | Cause | Status |
 |-------|--------|
-| `ECONNREFUSED`, `ECONNRESET`, `EPIPE`, `ENOTFOUND`, `EHOSTUNREACH`, TLS failures | 502 Bad Gateway |
-| `ETIMEDOUT`, `UND_ERR_CONNECT_TIMEOUT`, `UND_ERR_HEADERS_TIMEOUT` | 504 Gateway Timeout |
-| `EAI_AGAIN`, `EMFILE`, `ENOBUFS` | 503 Service Unavailable |
+| `ECONNREFUSED`, `ECONNRESET`, `EPIPE`, `ENOTFOUND`, `EHOSTUNREACH`, a TLS handshake or certificate that fails, a malformed or reset HTTP/1 or HTTP/2 answer | 502 Bad Gateway |
+| `ETIMEDOUT`, `UND_ERR_CONNECT_TIMEOUT`, `UND_ERR_HEADERS_TIMEOUT`, `AbortSignal.timeout()` | 504 Gateway Timeout |
+| `EAI_AGAIN`, `EMFILE`, `ENOBUFS`, `EADDRNOTAVAIL` | 503 Service Unavailable |
+
+A plain `AbortError` stays a 500: only your code knows why it cancelled the call.
 
 ```typescript
 try {

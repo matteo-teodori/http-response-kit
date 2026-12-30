@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, onTestFinished } from 'vitest';
+import http from 'node:http';
+import net, { type AddressInfo } from 'node:net';
 import { HttpError } from '../src/errors/HttpError';
 import { mapSystemError, SystemErrorStatusMap } from '../src/errors/system-errors';
 import { createResponseKit } from '../src/kit';
@@ -40,6 +42,55 @@ describe('System/socket error mapping', () => {
         const mapped = mapSystemError(fetchFailed);
         expect(mapped?.code).toBe(502);
         expect(mapped?.errorCode).toBe('ECONNREFUSED');
+    });
+
+    it.each([
+        ['an expired certificate', 'CERT_HAS_EXPIRED', 502, 'CERT_HAS_EXPIRED'],
+        ['a self-signed certificate', 'DEPTH_ZERO_SELF_SIGNED_CERT', 502, 'DEPTH_ZERO_SELF_SIGNED_CERT'],
+        ['https:// to a port that does not speak TLS', 'ERR_SSL_WRONG_VERSION_NUMBER', 502, 'EPROTO'],
+        ['an upstream that wants a client certificate', 'ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED', 502, 'EPROTO'],
+        ['an HTTP/2 reset', 'ERR_HTTP2_STREAM_ERROR', 502, 'ERR_HTTP2_STREAM_ERROR'],
+        ['a TLS handshake that times out', 'ERR_TLS_HANDSHAKE_TIMEOUT', 504, 'ERR_TLS_HANDSHAKE_TIMEOUT'],
+        ['no local port left', 'EADDRNOTAVAIL', 503, 'EADDRNOTAVAIL'],
+    ])('maps %s', (_label, code, status, errorCode) => {
+        const mapped = HttpError.fromError(new TypeError('fetch failed', { cause: sysError(code) }));
+        expect(mapped).toMatchObject({ code: status, errorCode, expose: false });
+    });
+
+    describe('failures without a known code, from real sockets', () => {
+        const listen = async (server: net.Server): Promise<string> => {
+            await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+            onTestFinished(() => { server.close(); });
+            return `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+        };
+        const failure = (request: Promise<unknown>) => request.then(() => undefined, (e: unknown) => HttpError.fromError(e));
+        const get = (url: string, options: http.RequestOptions = {}) =>
+            new Promise((resolve, reject) => { http.get(url, options, resolve).on('error', reject); });
+
+        it('AbortSignal.timeout() is a gateway timeout; a plain abort is not', async () => {
+            const server = http.createServer(() => {});
+            const url = await listen(server);
+            onTestFinished(() => { server.closeAllConnections(); });
+            const timedOut = { code: 504, errorCode: 'ETIMEDOUT' };
+            expect(await failure(fetch(url, { signal: AbortSignal.timeout(20) }))).toMatchObject(timedOut);
+            expect(await failure(get(url, { signal: AbortSignal.timeout(20) }))).toMatchObject(timedOut);
+            expect(await failure(fetch(url, { signal: AbortSignal.abort() }))).toMatchObject({ code: 500 });
+        });
+
+        it('an answer that is not HTTP is a bad gateway', async () => {
+            const url = await listen(net.createServer((socket) => { socket.once('data', () => { socket.end('NOT HTTP\r\n\r\n'); }); }));
+            expect(await failure(fetch(url))).toMatchObject({ code: 502, errorCode: 'EPROTO' });
+            expect(await failure(get(url))).toMatchObject({ code: 502, errorCode: 'EPROTO' });
+        });
+    });
+
+    it('looks inside the AggregateError of Promise.any', () => {
+        expect(mapSystemError(new AggregateError([sysError('ECONNREFUSED')], 'All promises were rejected'))?.code).toBe(502);
+    });
+
+    it('a TimeoutError that is not a DOMException is ours: a busy local pool is not a gateway', () => {
+        const busy = Object.assign(new Error('no connection available'), { name: 'TimeoutError' });
+        expect(HttpError.fromError(busy)).toMatchObject({ code: 500, errorCode: undefined });
     });
 
     it('returns undefined for non-system errors', () => {
