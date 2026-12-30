@@ -186,13 +186,18 @@ export class ResponseKit {
 
     /** Format a success response */
     success<T = unknown>(config: SuccessResponseConfig<T> = {}): SuccessResponse<T> {
-        const { data, message, statusCode = HttpSuccessCode.OK, metadata = {}, requestId } = config;
+        const { data, message, statusCode = HttpSuccessCode.OK, requestId } = config;
+        const metadata = config.metadata ?? {}; // a `null` from a database is "none" too
 
-        const successInfo = getSuccessDefinition(statusCode);
+        const { code } = getSuccessDefinition(statusCode);
+        // NaN would be serialized as `null`, and no HTTP status is outside this range.
+        if (!Number.isInteger(code) || code < 100 || code > 599) {
+            throw new RangeError(`Invalid HTTP status code: ${String(code)}. Must be an integer between 100 and 599.`);
+        }
 
         const response: SuccessResponse<T> = {
             success: true,
-            status_code: successInfo.code,
+            status_code: code,
         };
 
         if (this.config.includeTimestamp ?? true) {
@@ -206,9 +211,9 @@ export class ResponseKit {
 
         // Don't include data for 204 No Content, 205 Reset Content, and 304 Not Modified
         if (
-            statusCode !== HttpSuccessCode.NO_CONTENT &&
-            statusCode !== HttpSuccessCode.RESET_CONTENT &&
-            statusCode !== HttpRedirectCode.NOT_MODIFIED
+            code !== HttpSuccessCode.NO_CONTENT &&
+            code !== HttpSuccessCode.RESET_CONTENT &&
+            code !== HttpRedirectCode.NOT_MODIFIED
         ) {
             if (data !== null && data !== undefined) {
                 response.data = data;
@@ -246,7 +251,8 @@ export class ResponseKit {
      * omitted. The original message stays available on the error instance for
      * logging.
      */
-    error(error: HttpError, config: ErrorResponseConfig = {}): ErrorResponse {
+    error(err: unknown, config: ErrorResponseConfig = {}): ErrorResponse {
+        const error = HttpError.fromError(err, config.fallbackCode);
         const { includeStack, additionalFields, requestId } = config;
         const cfg = this.config;
         const resolvedRequestId = this.resolveRequestId(requestId);
@@ -328,10 +334,9 @@ export class ResponseKit {
         return this.callHook('metadataSanitizer', () => sanitizer(clonePlain(data)), isObject) ?? {};
     }
 
-    /** Format a response from any error (converts to HttpError first) */
+    /** Format a response from any error (converts to HttpError first, as `error()` does) */
     fromError(error: unknown, config: ErrorResponseConfig = {}): ErrorResponse {
-        const httpError = HttpError.fromError(error, config.fallbackCode);
-        return this.error(httpError, config);
+        return this.error(error, config);
     }
 
     /**
@@ -439,14 +444,17 @@ export class ResponseKit {
      * ```
      */
     paginatedCursor<T = unknown>(data: T[], cursor: CursorPaginationInput, message?: string): SuccessResponse<T[]> {
+        const { nextCursor, prevCursor, limit, total } = cursor;
         const pagination: Record<string, unknown> = {
-            has_next: cursor.nextCursor !== undefined && cursor.nextCursor !== null,
-            has_prev: cursor.prevCursor !== undefined && cursor.prevCursor !== null,
+            // An empty next cursor is how protobuf APIs say "that was the last page" (AIP-158): told
+            // otherwise, a client sends it back and starts again. An empty previous one is page one.
+            has_next: nextCursor !== undefined && nextCursor !== null && nextCursor !== '',
+            has_prev: prevCursor !== undefined && prevCursor !== null,
         };
-        if (cursor.nextCursor !== undefined) pagination.next_cursor = cursor.nextCursor;
-        if (cursor.prevCursor !== undefined) pagination.prev_cursor = cursor.prevCursor;
-        if (cursor.limit !== undefined) pagination.limit = cursor.limit;
-        if (cursor.total !== undefined) pagination.total = cursor.total;
+        if (nextCursor !== undefined) pagination.next_cursor = nextCursor;
+        if (prevCursor !== undefined) pagination.prev_cursor = prevCursor;
+        if (limit !== undefined) pagination.limit = clampInt(limit, 1);
+        if (total !== undefined) pagination.total = clampInt(total, 0);
 
         return this.success<T[]>({ data, message, metadata: { pagination } });
     }

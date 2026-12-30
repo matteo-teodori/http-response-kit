@@ -8,7 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 import vm from 'node:vm';
 import { HttpError } from '../src/errors/HttpError';
 import { createResponseKit } from '../src/kit';
-import type { KitConfig } from '../src/types';
+import type { CursorPaginationInput, KitConfig } from '../src/types';
 
 describe('Status code validation (C2)', () => {
     const bad = [NaN, Infinity, -Infinity, null, undefined, '404', 404.5, 0, 99, 999, -1, 200];
@@ -22,6 +22,20 @@ describe('Status code validation (C2)', () => {
         expect(new HttpError(499).code).toBe(499);
         expect(new HttpError(599).code).toBe(599);
     });
+});
+
+describe('Success status validation', () => {
+    const kit = createResponseKit({ includeTimestamp: false });
+    it.each([NaN, Infinity, 200.5, 99, 600, 'abc', null])('success() refuses %s', (statusCode) => {
+        expect(() => kit.success({ statusCode: statusCode as number })).toThrow(RangeError);
+    });
+    it.each([100, 102, 299, 404, 599, '201'])('success() accepts %s, as before', (statusCode) => {
+        expect(kit.success({ statusCode: statusCode as number }).status_code).toBe(Number(statusCode));
+    });
+});
+
+it('success() takes a null metadata for none', () => {
+    expect(createResponseKit({ includeTimestamp: false }).success({ data: 1, metadata: null as never })).toEqual({ success: true, status_code: 200, data: 1 });
 });
 
 describe('retryAfter validation (M1)', () => {
@@ -162,6 +176,15 @@ describe('Pagination normalization (M2)', () => {
         const hostile = { toString: 'x' }; // `?page[toString]=x` in Express 4
         const res = kit.paginated([], { page: hostile, limit: 'abc', total: '' } as never);
         expect(res.metadata!.pagination).toMatchObject({ page: 1, limit: 1, total: 0 });
+    });
+
+    it('normalizes the cursor form too, and an empty next cursor means no more pages', () => {
+        const pagination = (input: CursorPaginationInput) => kit.paginatedCursor([], input).metadata!.pagination;
+        expect(pagination({ nextCursor: 'n', limit: -5, total: NaN })).toEqual({ next_cursor: 'n', limit: 1, total: 0, has_next: true, has_prev: false });
+        expect(pagination({ nextCursor: '' })).toEqual({ next_cursor: '', has_next: false, has_prev: false });
+        expect(pagination({ nextCursor: null, prevCursor: null })).toEqual({ next_cursor: null, prev_cursor: null, has_next: false, has_prev: false });
+        // In proto3 an empty page token asks for the first page: page two still has a way back.
+        expect(pagination({ prevCursor: '' })).toMatchObject({ has_prev: true });
     });
 
     it('handles values beyond MAX_SAFE_INTEGER without producing NaN', () => {

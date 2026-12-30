@@ -96,6 +96,15 @@ describe('ResponseKit formatting (core behavior)', () => {
         });
     });
 
+    describe('error() with any error', () => {
+        it('should convert it like fromError() and problem(), instead of throwing in the error handler', () => {
+            const unknown = new Error('secret');
+            expect(kit.error(unknown)).toEqual(kit.fromError(unknown));
+            expect(kit.error(unknown).status_code).toBe(kit.problem(unknown).status);
+            expect(kit.error(unknown, { fallbackCode: 400 }).status_code).toBe(400);
+        });
+    });
+
     describe('fromError()', () => {
         it('should sanitize unknown 5xx errors', () => {
             const response = kit.fromError(new Error('DB password invalid'));

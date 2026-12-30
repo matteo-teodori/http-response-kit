@@ -99,7 +99,7 @@ export interface SuccessResponseConfig<T = unknown> {
     data?: T;
     /** Custom success message */
     message?: string;
-    /** HTTP status code (default: 200) */
+    /** HTTP status code (default: 200). An integer between 100 and 599, or `success()` throws. */
     statusCode?: number;
     /** Additional metadata */
     metadata?: Record<string, unknown>;
@@ -346,10 +346,10 @@ export interface PaginationMeta {
  * Input parameters for cursor-based paginated responses
  */
 export interface CursorPaginationInput {
-    /** Cursor pointing to the next page (absent/undefined = no next page) */
-    nextCursor?: string;
-    /** Cursor pointing to the previous page */
-    prevCursor?: string;
+    /** Cursor pointing to the next page (absent, `null` or empty = no next page) */
+    nextCursor?: string | null;
+    /** Cursor pointing to the previous page (absent or `null` = no previous page) */
+    prevCursor?: string | null;
     /** Items per page */
     limit?: number;
     /** Optional total count, when known */
