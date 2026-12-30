@@ -14,7 +14,7 @@
  * export const api = createResponseKit({ requestIdProvider: () => ctx.getRequestId() });
  *
  * // once, as the outermost middleware:
- * app.use((req, res, next) => ctx.run({ requestId: req.headers['x-request-id'] }, next));
+ * app.use((req, res, next) => ctx.run({ requestId: req.get('x-request-id') }, next));
  * ```
  *
  * This module imports `node:async_hooks`; keep it in its own subpath so the
@@ -27,12 +27,12 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 /** Per-request store. `requestId` is understood by `requestIdProvider`. */
 export interface RequestContext {
-    requestId?: string;
+    requestId?: string | undefined;
     [key: string]: unknown;
 }
 
 /** A store handle returned by {@link createRequestContext}. */
-export interface RequestContextStore<T extends RequestContext = RequestContext> {
+export interface RequestContextStore<T extends object & { requestId?: string | undefined } = RequestContext> {
     /** Run `fn` with `context` as the active store for its entire async subtree. */
     run<R>(context: T, fn: () => R): R;
     /** The active store, or `undefined` outside any `run()`. */
@@ -45,7 +45,7 @@ export interface RequestContextStore<T extends RequestContext = RequestContext> 
  * Create an isolated request-context store backed by `AsyncLocalStorage`.
  * Like kits, stores are instances with no shared global state.
  */
-export function createRequestContext<T extends RequestContext = RequestContext>(): RequestContextStore<T> {
+export function createRequestContext<T extends object & { requestId?: string | undefined } = RequestContext>(): RequestContextStore<T> {
     const als = new AsyncLocalStorage<T>();
     return {
         run: (context, fn) => als.run(context, fn),

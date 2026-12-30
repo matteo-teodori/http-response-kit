@@ -16,29 +16,29 @@ const fallbackKit = new ResponseKit();
 /** Options shared by all framework adapters */
 export interface AdapterOptions {
     /** Kit instance to use (default: an internal kit with default config) */
-    kit?: ResponseKit;
+    kit?: Pick<ResponseKit, 'getConfig' | 'error' | 'problem'> | undefined;
     /** Request header carrying the correlation id (default: "x-request-id") */
-    requestIdHeader?: string;
+    requestIdHeader?: string | undefined;
     /**
-     * Called with every handled error — hook your logger here. Without it, unexpected
-     * errors go to the framework's own error log. One that throws or rejects never
-     * affects the answer: the kit's `onHookError` is told or, without it, `console.error`,
-     * and the error is logged as if there were no hook.
+     * Called with every handled error — hook your logger here. It may be async. Without
+     * it, unexpected errors go to the framework's own error log. One that throws or
+     * rejects never affects the answer: the kit's `onHookError` is told or, without it,
+     * `console.error`, and the error is logged as if there were no hook.
      */
-    onError?: (error: HttpError, requestId?: string) => void;
+    onError?: ((error: HttpError, requestId?: string) => unknown) | undefined;
     /** Override stack inclusion (default: kit dev mode) */
-    includeStack?: boolean;
+    includeStack?: boolean | undefined;
     /** Force RFC 9457 output regardless of kit `format` config */
-    problem?: boolean;
+    problem?: boolean | undefined;
     /**
      * HTTP status used when mapping a framework's schema-validation error
      * (e.g. Fastify/AJV) to a structured validation error. Defaults to `422`,
      * matching `HttpError.validation()`, so the same semantic condition always
      * yields the same status. Set to `400` for the traditional Bad Request.
      */
-    validationStatus?: 400 | 422;
+    validationStatus?: 400 | 422 | undefined;
     /** Limit on the validation issues sent for one error (default: that of the kit, 1,000) */
-    maxValidationErrors?: number;
+    maxValidationErrors?: number | undefined;
 }
 
 /** What an adapter knows about the exchange it is answering */
@@ -72,7 +72,7 @@ export interface ErrorPayload {
 }
 
 /** Applies the rule of `errors/own-status`, with the two proofs that only an adapter has. */
-function toHttpError(err: unknown, exchange: Exchange): HttpError {
+function readError(err: unknown, exchange: Exchange): HttpError {
     if (HttpError.isHttpError(err)) {
         return err;
     }
@@ -93,6 +93,15 @@ function toHttpError(err: unknown, exchange: Exchange): HttpError {
         }
     }
     return HttpError.fromError(err);
+}
+
+function toHttpError(err: unknown, exchange: Exchange): HttpError {
+    try {
+        return readError(err, exchange);
+    } catch {
+        // A getter that throws, a revoked Proxy.
+        return new HttpError(500, { message: 'A value that cannot be read was thrown' });
+    }
 }
 
 /**
@@ -162,29 +171,25 @@ function notify(hook: () => unknown, onFailure: (cause: unknown) => void): void 
 }
 
 /**
- * Convert any thrown value into a normalized, ready-to-send error payload.
- * Never throws: an error handler that fails loses both the answer and the error.
+ * Convert any thrown value into a normalized, ready-to-send error payload, after telling
+ * the log and removing from our response what described another answer. Never throws: an
+ * error handler that fails loses both the answer and the error.
  * @internal
  */
 export function buildErrorPayload(err: unknown, exchange: Exchange, options: AdapterOptions = {}): ErrorPayload {
     const kit = options.kit ?? fallbackKit;
-    // The provider first: it names the success responses, so it must name the errors and the logs.
-    const requestId = kit.resolveRequestId(undefined) || exchange.requestId;
-    let error: HttpError;
-    try {
-        error = toHttpError(err, exchange);
-    } catch {
-        // A getter that throws, a revoked Proxy.
-        error = new HttpError(500, { message: 'A value that cannot be read was thrown' });
-    }
     const { format, onHookError = toConsole } = kit.getConfig();
-    const useProblem = options.problem ?? format === 'problem';
+    const report = (hook: string, cause: unknown): void =>
+        notify(() => onHookError(hook, cause), () => { /* a reporter that fails is swallowed on purpose */ });
+
+    const error = toHttpError(err, exchange);
+    // The provider first: it names the success responses, so it must name the errors and the logs.
+    // `?.` because the kit can come from an older copy of the package.
+    const requestId = (kit as ResponseKit).resolveRequestId?.(undefined) || exchange.requestId;
 
     // Unexpected is a 5xx, and also the failure that comes after the handler has set a 4xx.
     const isUnexpected =
         error.isServerError() || (error !== err && claimedStatus(err) !== error.code && !exchange.aborted);
-    const report = (hook: string, cause: unknown): void =>
-        notify(() => onHookError(hook, cause), () => { /* a reporter that fails is swallowed on purpose */ });
     const log = (): void => {
         if (isUnexpected) notify(() => exchange.log(error), (cause) => report('onError', cause));
     };
@@ -205,6 +210,8 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
         report('headers', new TypeError(`Header ${JSON.stringify(name)} cannot be sent and was dropped`));
         return false;
     });
+
+    const isProblem = options.problem ?? format === 'problem';
     const output = {
         requestId,
         includeStack: options.includeStack,
@@ -214,8 +221,8 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
     return {
         status: error.code,
         headers: Object.fromEntries(headers),
-        contentType: useProblem ? PROBLEM_CONTENT_TYPE : 'application/json; charset=utf-8',
-        body: useProblem ? kit.problem(error, output) : kit.error(error, { ...output, retryAfter: delay }),
+        contentType: isProblem ? PROBLEM_CONTENT_TYPE : 'application/json; charset=utf-8',
+        body: isProblem ? kit.problem(error, output) : kit.error(error, { ...output, retryAfter: delay }),
     };
 }
 

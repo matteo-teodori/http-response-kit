@@ -21,6 +21,8 @@ import { HttpError } from '../errors/HttpError';
 import { claimedStatus } from '../errors/own-status';
 import { buildErrorPayload, extractRequestId, routeNotFound, type AdapterOptions } from './shared';
 
+export type { AdapterOptions };
+
 /** Minimal structural view of a Koa context */
 export interface KoaLikeContext {
     status?: number;

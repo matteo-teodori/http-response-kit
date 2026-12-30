@@ -20,6 +20,8 @@
 import { HttpError } from '../errors/HttpError';
 import { buildErrorPayload, extractRequestId, logToConsole, routeNotFound, type AdapterOptions } from './shared';
 
+export type { AdapterOptions };
+
 /** Minimal structural view of an Express request */
 export interface ExpressLikeRequest {
     headers?: Record<string, unknown>;
@@ -81,7 +83,10 @@ export function errorHandler(options: AdapterOptions = {}): ExpressErrorHandler 
     };
 }
 
-/** An async-capable Express route handler. */
+/**
+ * An async-capable Express route handler, as far as this library is concerned.
+ * `asyncHandler()` takes handlers with Express's own types, or with none.
+ */
 export type ExpressAsyncHandler = (
     req: ExpressLikeRequest,
     res: ExpressLikeResponse,
@@ -98,6 +103,9 @@ export type ExpressAsyncHandler = (
  * footgun. Express 5 handles rejected promises natively and does not need this;
  * `express-async-errors` is an alternative global shim.
  *
+ * Express cannot pass its types through a wrapper: parameters without a type are
+ * `any`, those that you annotate (`req: Request<{ id: string }>`) are checked.
+ *
  * @example
  * ```ts
  * import { asyncHandler } from 'http-response-kit/express';
@@ -108,7 +116,9 @@ export type ExpressAsyncHandler = (
  * }));
  * ```
  */
-export function asyncHandler(handler: ExpressAsyncHandler): ExpressAsyncHandler {
+export function asyncHandler<Req = any, Res = any>(
+    handler: (req: Req, res: Res, next: (err?: unknown) => void) => unknown
+): (req: Req, res: Res, next: (err?: unknown) => void) => void {
     return (req, res, next) => {
         Promise.resolve()
             .then(() => handler(req, res, next))

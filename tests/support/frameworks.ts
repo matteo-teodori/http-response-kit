@@ -77,8 +77,8 @@ const onKoa = (App: typeof Koa) => async (setup: Setup): Promise<Send> => {
 const onHono = (App: typeof Hono) => async (setup: Setup): Promise<Send> => {
     const { api, options } = bind(setup);
     const app = new App();
-    app.onError(api.hono.errorHandler(options) as never);
-    app.notFound(api.hono.notFoundHandler(options) as never);
+    app.onError(api.hono.errorHandler(options));
+    app.notFound(api.hono.notFoundHandler(options));
     app.get('/fail', async (c) => { await setup.fail?.((name, value) => { c.header(name, value); }); return c.text('no failure'); });
     return async (path, init) => read(await app.request(path, init));
 };

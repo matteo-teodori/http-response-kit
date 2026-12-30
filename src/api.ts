@@ -19,7 +19,6 @@ import {
     notFoundHandler as expressNotFoundHandler,
     asyncHandler as expressAsyncHandler,
     type ExpressErrorHandler,
-    type ExpressAsyncHandler,
 } from './adapters/express';
 import { fastifyErrorHandler, fastifyNotFoundHandler } from './adapters/fastify';
 import { koaErrorHandler, koaNotFoundHandler } from './adapters/koa';
@@ -36,7 +35,7 @@ export interface BoundApi {
     express: {
         errorHandler: (options?: BoundAdapterOptions) => ExpressErrorHandler;
         notFoundHandler: (message?: string) => ReturnType<typeof expressNotFoundHandler>;
-        asyncHandler: (handler: ExpressAsyncHandler) => ExpressAsyncHandler;
+        asyncHandler: typeof expressAsyncHandler;
     };
     /** Fastify handlers bound to `kit` */
     fastify: {
@@ -81,7 +80,7 @@ export function createApi(config: KitConfig = {}): BoundApi {
         express: {
             errorHandler: (options) => expressErrorHandler(bind(options)),
             notFoundHandler: (message) => expressNotFoundHandler(message),
-            asyncHandler: (handler) => expressAsyncHandler(handler),
+            asyncHandler: expressAsyncHandler,
         },
         fastify: {
             errorHandler: (options) => fastifyErrorHandler(bind(options)),

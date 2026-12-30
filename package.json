@@ -79,6 +79,28 @@
     },
     "./package.json": "./package.json"
   },
+  "typesVersions": {
+    "*": {
+      "express": [
+        "./dist/express.d.ts"
+      ],
+      "fastify": [
+        "./dist/fastify.d.ts"
+      ],
+      "koa": [
+        "./dist/koa.d.ts"
+      ],
+      "hono": [
+        "./dist/hono.d.ts"
+      ],
+      "schemas": [
+        "./dist/schemas.d.ts"
+      ],
+      "context": [
+        "./dist/context.d.ts"
+      ]
+    }
+  },
   "sideEffects": false,
   "files": [
     "dist"
@@ -93,7 +115,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:dist": "node --test tests/dist/cjs.test.cjs tests/dist/esm.test.mjs tests/dist/interop.test.mjs",
-    "check:package": "attw --pack . --profile node16 && publint --strict",
+    "check:package": "attw --pack . && publint --strict",
     "ci": "npm run typecheck && npm run lint && npm run test:coverage && npm run build && npm run test:dist && npm run check:package",
     "prepublishOnly": "npm run ci"
   },

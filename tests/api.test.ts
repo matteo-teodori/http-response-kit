@@ -69,7 +69,7 @@ describe('createApi bound adapters', () => {
 
     it('binds the Hono handler to the kit', () => {
         const api = createApi({ includeTimestamp: false });
-        let captured: { status?: number } = {};
+        let captured: { status?: number | undefined } = {};
         const c = {
             req: { header: () => undefined },
             json(body: unknown, status?: number) { captured = { status }; return { body }; },

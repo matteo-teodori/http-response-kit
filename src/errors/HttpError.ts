@@ -191,6 +191,8 @@ export class HttpError extends Error {
     /**
      * Brand marking this object as an `HttpError` across realms and duplicate
      * copies of the class. Prefer {@link HttpError.isHttpError} over `instanceof`.
+     * @internal left out of the declarations: a `unique symbol` is another type in each copy
+     * of them, so TypeScript alone would refuse a CommonJS error where an ESM one is expected
      */
     readonly [HTTP_ERROR_BRAND] = true as const;
 
@@ -371,8 +373,9 @@ export class HttpError extends Error {
             detail: exposed ? this.message : this.details,
         };
 
-        if (options.instance ?? this.instance) {
-            problem.instance = options.instance ?? this.instance;
+        const instance = options.instance ?? this.instance;
+        if (instance) {
+            problem.instance = instance;
         }
         if (this.errorCode) {
             problem.code = this.errorCode;
@@ -384,8 +387,8 @@ export class HttpError extends Error {
             problem.request_id = options.requestId;
         }
         if (options.includeStack) {
-            problem.stack = this.stack;
             const causes = this.getCauseChain();
+            if (this.stack) problem.stack = this.stack;
             if (causes.length > 0) problem.causes = causes;
         }
         const { readExtensions = shownMembers } = options;

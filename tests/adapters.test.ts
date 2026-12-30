@@ -45,6 +45,15 @@ describe('Express adapter', () => {
         expect(JSON.stringify(res.body)).not.toContain('secret');
     });
 
+    it('needs of a kit only its public methods: it may come from an older copy of the package', () => {
+        const handler = errorHandler({
+            kit: { getConfig: () => kit.getConfig(), error: (...args) => kit.error(...args), problem: (...args) => kit.problem(...args) },
+        });
+        const res = mockExpressRes();
+        handler(HttpError.notFound(), { headers: { 'x-request-id': 'req-8' } }, res, vi.fn());
+        expect(res.body).toMatchObject({ status_code: 404, request_id: 'req-8' });
+    });
+
     it('should delegate when headers already sent', () => {
         const handler = errorHandler({ kit });
         const next = vi.fn();

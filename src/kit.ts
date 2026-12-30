@@ -336,11 +336,9 @@ export class ResponseKit {
 
         // Stack trace + cause chain in development mode only (separate fields)
         if (includeStack ?? this.isDevelopment()) {
-            response.error.stack = error.stack;
             const causes = error.getCauseChain();
-            if (causes.length > 0) {
-                response.error.causes = causes;
-            }
+            if (error.stack) response.error.stack = error.stack;
+            if (causes.length > 0) response.error.causes = causes;
         }
 
         // Include retry-after (seconds) in the body. A `Date` retryAfter is

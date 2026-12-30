@@ -24,6 +24,8 @@ import { claimedStatus, type ForeignError } from '../errors/own-status';
 import { limitIssues, MAX_VALIDATION_ERRORS } from '../errors/validation';
 import { buildErrorPayload, extractRequestId, routeNotFound, type AdapterOptions } from './shared';
 
+export type { AdapterOptions };
+
 /** Minimal structural view of a Fastify request */
 export interface FastifyLikeRequest {
     headers?: Record<string, unknown>;

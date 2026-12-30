@@ -18,6 +18,8 @@
 
 import { buildErrorPayload, logToConsole, requestIdOf, routeNotFound, type AdapterOptions } from './shared';
 
+export type { AdapterOptions };
+
 /** Minimal structural view of a Hono context */
 export interface HonoLikeContext {
     req: {
@@ -30,7 +32,7 @@ export interface HonoLikeContext {
     get?(key: any): unknown;
     res?: { headers: { get(name: string): string | null } };
     header?(name: string, value?: string): unknown;
-    json(body: unknown, status?: number, headers?: Record<string, string>): unknown;
+    json(body: any, status?: any, headers?: Record<string, string>): any;
 }
 
 /**
@@ -38,7 +40,8 @@ export interface HonoLikeContext {
  * An `HTTPException` keeps its status, its message and the headers of its response.
  */
 export function honoErrorHandler(options: AdapterOptions = {}) {
-    return (err: unknown, c: HonoLikeContext): unknown => {
+    // `any` is Hono's `Response`, which cannot be named without its types.
+    return (err: unknown, c: HonoLikeContext): any => {
         const payload = buildErrorPayload(err, {
             // The id of Hono's own middleware first: it is the header, unless that was not acceptable.
             requestId:
@@ -62,5 +65,5 @@ export function honoErrorHandler(options: AdapterOptions = {}) {
 /** Hono `notFound` handler producing a consistent 404 body */
 export function honoNotFoundHandler(options: AdapterOptions = {}) {
     const answer = honoErrorHandler(options);
-    return (c: HonoLikeContext): unknown => answer(routeNotFound(c.req.method, c.req.path), c);
+    return (c: HonoLikeContext): any => answer(routeNotFound(c.req.method, c.req.path), c);
 }

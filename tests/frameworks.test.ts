@@ -260,7 +260,7 @@ describe.each([['express 4', express4], ['express 5', express]])('%s: asyncHandl
     it('never lets a request through after an empty rejection', async () => {
         const { express: adapter } = createApi();
         const app = create();
-        app.get('/admin', adapter.asyncHandler(() => Promise.reject()) as never, (_req: Request, res: Response) => { res.json({ secret: true }); });
+        app.get('/admin', adapter.asyncHandler(() => Promise.reject()), (_req: Request, res: Response) => { res.json({ secret: true }); });
         app.use(adapter.errorHandler({ onError: () => undefined }));
         const res = await (await serve(app))('/admin');
         expect(res.status).toBe(500);
@@ -350,7 +350,7 @@ describe("the framework's own errors keep their status", () => {
 
     it('hono 5: HTTPException and the middleware that throws it', async () => {
         const app = new Hono();
-        app.onError(createApi().hono.errorHandler(quiet) as never);
+        app.onError(createApi().hono.errorHandler(quiet));
         app.get('/teapot', () => { throw new HTTPException(418, { message: 'Short and stout' }); });
         app.get('/down', () => { throw new HTTPException(503, { message: 'secret pool' }); });
         app.get('/auth', bearerAuth({ token: 't' }), (c) => c.text('in'));
@@ -625,7 +625,7 @@ describe("the framework's own request id", () => {
     it('hono 5: the one of its requestId() middleware', async () => {
         const app = new Hono();
         app.use(requestId({ generator: () => 'hono-id' }));
-        app.onError(createApi().hono.errorHandler(quiet) as never);
+        app.onError(createApi().hono.errorHandler(quiet));
         app.get('/', () => { throw HttpError.conflict(); });
         const id = async (sent?: string) => (await read(await app.request('/', { headers: sent ? { 'x-request-id': sent } : {} }))).json.request_id;
         expect(await id()).toBe('hono-id');
@@ -703,7 +703,7 @@ describe('a client that hangs up is a 400, not our 502', () => {
         const seen: HttpError[] = [];
         const { express: adapter } = createApi();
         const app = create();
-        app.post('/', adapter.asyncHandler(((req: Request) => drain(req)) as never) as never);
+        app.post('/', adapter.asyncHandler((req: Request) => drain(req)));
         app.use(adapter.errorHandler({ onError: (err) => { seen.push(err); } }));
         expect(await hangUp(await listen(app), seen)).toMatchObject({ code: 400 });
     });
@@ -731,7 +731,7 @@ describe('a client that hangs up is a 400, not our 502', () => {
     it('hono 5: a call cancelled with the signal of the request, which is nothing to log', async () => {
         const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const app = new Hono();
-        app.onError(createApi().hono.errorHandler() as never);
+        app.onError(createApi().hono.errorHandler());
         app.get('/', (c) => { c.req.raw.signal.throwIfAborted(); return c.text('still there'); });
         expect((await app.request(new Request('http://localhost/', { signal: AbortSignal.abort() }))).status).toBe(400);
         expect(log).not.toHaveBeenCalled();

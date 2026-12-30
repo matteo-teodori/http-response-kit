@@ -11,7 +11,7 @@ export default defineConfig({
         context: 'src/context.ts',
     },
     format: ['cjs', 'esm'],
-    dts: true,
+    dts: { compilerOptions: { stripInternal: true } },
     clean: true,
     // Sourcemaps are omitted from the published artifact to keep the package
     // lean; the output is unminified and readable. Rebuild locally for maps.
