@@ -171,8 +171,11 @@ export class ResponseKit {
         }
     }
 
-    /** The correlation id to use: explicit value first, then the configured provider. */
-    private resolveRequestId(explicit: string | undefined): string | undefined {
+    /**
+     * The correlation id to use: explicit value first, then the configured provider.
+     * @internal also used by the adapters, so that answers and logs carry the same id
+     */
+    resolveRequestId(explicit: string | undefined): string | undefined {
         const provider = this.config.requestIdProvider;
         if (explicit !== undefined || !provider) return explicit;
         const id = this.callHook('requestIdProvider', provider, isOptionalId);

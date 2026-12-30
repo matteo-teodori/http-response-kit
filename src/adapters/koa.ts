@@ -6,22 +6,30 @@
  * @example
  * ```ts
  * import Koa from 'koa';
- * import { koaErrorHandler } from 'http-response-kit/koa';
+ * import { koaErrorHandler, koaNotFoundHandler } from 'http-response-kit/koa';
  *
  * const app = new Koa();
- * app.use(koaErrorHandler()); // register FIRST
+ * app.use(koaErrorHandler());    // register FIRST
+ * app.use(koaNotFoundHandler()); // right after
  * // ...other middleware...
  * ```
  *
  * @module adapters/koa
  */
 
-import { buildErrorPayload, extractRequestId, type AdapterOptions } from './shared';
+import { HttpError } from '../errors/HttpError';
+import { claimedStatus } from '../errors/own-status';
+import { buildErrorPayload, extractRequestId, routeNotFound, type AdapterOptions } from './shared';
 
 /** Minimal structural view of a Koa context */
 export interface KoaLikeContext {
     status?: number;
     body?: unknown;
+    method?: string;
+    path?: string;
+    headerSent?: boolean;
+    /** `false` when a handler took over the raw response */
+    respond?: boolean;
     headers?: Record<string, unknown>;
     request?: { headers?: Record<string, unknown> };
     response?: { get(name: string): unknown };
@@ -60,5 +68,20 @@ export function koaErrorHandler(options: AdapterOptions = {}) {
             }
             ctx.body = payload.body;
         }
+    };
+}
+
+/**
+ * Koa middleware for what nobody answered: an unknown route (404), or a bare status such as the
+ * 405 of `router.allowedMethods()`. Register it right after `koaErrorHandler()`, which formats
+ * what this one throws.
+ */
+export function koaNotFoundHandler() {
+    return async (ctx: KoaLikeContext, next: () => Promise<unknown>): Promise<void> => {
+        await next();
+        const isAnswered = ctx.headerSent || ctx.respond === false || (ctx.body !== undefined && ctx.body !== null);
+        const status = claimedStatus({ status: ctx.status }); // Koa starts from a 404
+        if (isAnswered || status === undefined) return;
+        throw status === 404 ? routeNotFound(ctx.method, ctx.path) : new HttpError(status, { retryAfter: null });
     };
 }

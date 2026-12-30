@@ -69,6 +69,7 @@ const onKoa = (App: typeof Koa) => async (setup: Setup): Promise<Send> => {
     const { api, options } = bind(setup);
     const app = new App();
     app.use(api.koa.errorHandler(options));
+    app.use(api.koa.notFoundHandler());
     app.use(async (ctx) => { if (ctx.path === '/fail') await setup.fail?.((name, value) => { ctx.set(name, value); }); });
     return serve(app.callback());
 };
@@ -77,6 +78,7 @@ const onHono = (App: typeof Hono) => async (setup: Setup): Promise<Send> => {
     const { api, options } = bind(setup);
     const app = new App();
     app.onError(api.hono.errorHandler(options) as never);
+    app.notFound(api.hono.notFoundHandler(options) as never);
     app.get('/fail', async (c) => { await setup.fail?.((name, value) => { c.header(name, value); }); return c.text('no failure'); });
     return async (path, init) => read(await app.request(path, init));
 };

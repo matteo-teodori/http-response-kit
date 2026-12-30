@@ -18,7 +18,7 @@
 
 import { HttpError } from '../errors/HttpError';
 import { claimedStatus, type ForeignError } from '../errors/own-status';
-import { buildErrorPayload, extractRequestId, type AdapterOptions } from './shared';
+import { buildErrorPayload, extractRequestId, routeNotFound, type AdapterOptions } from './shared';
 
 /** Minimal structural view of a Fastify request */
 export interface FastifyLikeRequest {
@@ -126,7 +126,6 @@ export function fastifyErrorHandler(options: AdapterOptions = {}) {
 /** Fastify not-found handler producing a consistent 404 body */
 export function fastifyNotFoundHandler(options: AdapterOptions = {}) {
     return (request: FastifyLikeRequest, reply: FastifyLikeReply): void => {
-        const err = HttpError.notFound(`Route ${request.method ?? ''} ${request.url ?? ''} not found`.trim());
-        answer(err, request, reply, options);
+        answer(routeNotFound(request.method, request.url), request, reply, options);
     };
 }

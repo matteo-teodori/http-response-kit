@@ -168,7 +168,8 @@ function notify(hook: () => unknown, onFailure: (cause: unknown) => void): void 
  */
 export function buildErrorPayload(err: unknown, exchange: Exchange, options: AdapterOptions = {}): ErrorPayload {
     const kit = options.kit ?? fallbackKit;
-    const { requestId } = exchange;
+    // The provider first: it names the success responses, so it must name the errors and the logs.
+    const requestId = kit.resolveRequestId(undefined) || exchange.requestId;
     let error: HttpError;
     try {
         error = toHttpError(err, exchange);
@@ -218,12 +219,21 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
     };
 }
 
+/** A usable request id: a non-empty string, or the first one of a repeated header */
+export function requestIdOf(value: unknown): string | undefined {
+    const first: unknown = Array.isArray(value) ? value[0] : value;
+    return typeof first === 'string' && first !== '' ? first : undefined;
+}
+
 /** Extract a request id from a headers bag (string | string[] tolerant) */
 export function extractRequestId(
     headers: Record<string, unknown> | undefined,
     headerName = 'x-request-id'
 ): string | undefined {
-    const value = headers?.[headerName] ?? headers?.[headerName.toLowerCase()];
-    if (Array.isArray(value)) return typeof value[0] === 'string' ? value[0] : undefined;
-    return typeof value === 'string' ? value : undefined;
+    return requestIdOf(headers?.[headerName] ?? headers?.[headerName.toLowerCase()]);
+}
+
+/** The 404 of an unknown route. Without the query string: it can hold a token, and answers are logged. */
+export function routeNotFound(method = '', url = ''): HttpError {
+    return HttpError.notFound(`Route ${method} ${url.split('?')[0]} not found`);
 }

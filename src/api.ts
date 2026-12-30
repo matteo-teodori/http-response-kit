@@ -22,8 +22,8 @@ import {
     type ExpressAsyncHandler,
 } from './adapters/express';
 import { fastifyErrorHandler, fastifyNotFoundHandler } from './adapters/fastify';
-import { koaErrorHandler } from './adapters/koa';
-import { honoErrorHandler } from './adapters/hono';
+import { koaErrorHandler, koaNotFoundHandler } from './adapters/koa';
+import { honoErrorHandler, honoNotFoundHandler } from './adapters/hono';
 
 /** Adapter options with `kit` already bound by {@link createApi}. */
 export type BoundAdapterOptions = Omit<AdapterOptions, 'kit'>;
@@ -46,10 +46,12 @@ export interface BoundApi {
     /** Koa middleware bound to `kit` */
     koa: {
         errorHandler: (options?: BoundAdapterOptions) => ReturnType<typeof koaErrorHandler>;
+        notFoundHandler: () => ReturnType<typeof koaNotFoundHandler>;
     };
-    /** Hono `onError` handler bound to `kit` */
+    /** Hono `onError` and `notFound` handlers bound to `kit` */
     hono: {
         errorHandler: (options?: BoundAdapterOptions) => ReturnType<typeof honoErrorHandler>;
+        notFoundHandler: (options?: BoundAdapterOptions) => ReturnType<typeof honoNotFoundHandler>;
     };
 }
 
@@ -87,9 +89,11 @@ export function createApi(config: KitConfig = {}): BoundApi {
         },
         koa: {
             errorHandler: (options) => koaErrorHandler(bind(options)),
+            notFoundHandler: () => koaNotFoundHandler(),
         },
         hono: {
             errorHandler: (options) => honoErrorHandler(bind(options)),
+            notFoundHandler: (options) => honoNotFoundHandler(bind(options)),
         },
     };
 }

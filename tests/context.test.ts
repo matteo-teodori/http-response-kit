@@ -16,6 +16,7 @@ describe('createRequestContext', () => {
         ctx.run({ requestId: 'req-42' }, () => {
             expect(kit.ok({ id: 1 }).request_id).toBe('req-42');
             expect(kit.error(HttpError.notFound()).request_id).toBe('req-42');
+            expect(kit.problem(HttpError.notFound()).request_id).toBe('req-42');
         });
     });
 

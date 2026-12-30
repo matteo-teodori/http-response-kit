@@ -18,7 +18,7 @@
  */
 
 import { HttpError } from '../errors/HttpError';
-import { buildErrorPayload, extractRequestId, logToConsole, type AdapterOptions } from './shared';
+import { buildErrorPayload, extractRequestId, logToConsole, routeNotFound, type AdapterOptions } from './shared';
 
 /** Minimal structural view of an Express request */
 export interface ExpressLikeRequest {
@@ -124,6 +124,6 @@ export function asyncHandler(handler: ExpressAsyncHandler): ExpressAsyncHandler 
  */
 export function notFoundHandler(message?: string) {
     return (req: ExpressLikeRequest, _res: ExpressLikeResponse, next: (err?: unknown) => void): void => {
-        next(HttpError.notFound(message ?? `Route ${req.method ?? ''} ${req.originalUrl ?? req.url ?? ''} not found`.trim()));
+        next(message === undefined ? routeNotFound(req.method, req.originalUrl ?? req.url) : HttpError.notFound(message));
     };
 }

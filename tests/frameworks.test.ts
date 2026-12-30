@@ -13,12 +13,13 @@ import { Hono } from 'hono';
 import { bearerAuth } from 'hono/bearer-auth';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
+import { requestId } from 'hono/request-id';
 import { validator } from 'hono/validator';
 import Koa from 'koa';
 import { createApi } from '../src/api';
 import { HttpError } from '../src/errors/HttpError';
 import { believed, refused, refusedJson } from './support/foreign-errors';
-import { express4, frameworks, Koa2, listen, serve, type Setup } from './support/frameworks';
+import { express4, frameworks, Koa2, listen, read, serve, type Setup } from './support/frameworks';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -147,6 +148,26 @@ describe.each(Object.entries(frameworks))('%s', (_name, start) => {
         expect(res.status).toBe(500);
         expect(res.text).not.toContain('secret');
         expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 500, message: 'secret dsn' }), 'r-2');
+    });
+
+    it('answers an unknown route in the same contract, without its query string', async () => {
+        const onError = vi.fn();
+        const send = await start({ options: { onError } });
+        const res = await send('/nope?token=secret', { headers: { 'x-request-id': 'r-3' } });
+        expect(res).toMatchObject({ status: 404, json: { success: false, status_code: 404, request_id: 'r-3', error: { message: 'Route GET /nope not found' } } });
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 404 }), 'r-3');
+    });
+
+    it('gives the client and the log the id that success responses carry', async () => {
+        const onError = vi.fn();
+        const send = await start({ config: { requestIdProvider: () => 'ours' }, options: { onError }, fail: () => { throw new Error('boom'); } });
+        expect((await send('/fail', { headers: { 'x-request-id': 'theirs' } })).json.request_id).toBe('ours');
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'ours');
+        // Outside the provider's scope there is still the header.
+        for (const nothing of [undefined, '']) {
+            const outside = await start({ config: { requestIdProvider: () => nothing }, fail: () => { throw new Error('boom'); } });
+            expect((await outside('/fail', { headers: { 'x-request-id': 'theirs' } })).json.request_id).toBe('theirs');
+        }
     });
 
     it('keeps the status when a header cannot be sent: that header is dropped and reported', async () => {
@@ -420,6 +441,54 @@ describe('our own response is a proof too', () => {
         }
         for (const [url, [, status]] of Object.entries(fails)) expect((await app.inject(url)).statusCode, url).toBe(status);
     });
+});
+
+describe("the framework's own request id", () => {
+    it('fastify 5: request.id, also when the header is empty or the route unknown', async () => {
+        const { fastify: adapter } = createApi();
+        const app = Fastify({ genReqId: () => 'fastify-id' });
+        app.setErrorHandler(adapter.errorHandler(quiet));
+        app.setNotFoundHandler(adapter.notFoundHandler(quiet));
+        app.get('/', async () => { throw HttpError.conflict(); });
+        for (const url of ['/', '/nope']) {
+            expect((await app.inject({ url, headers: { 'x-request-id': '' } })).json().request_id, url).toBe('fastify-id');
+        }
+    });
+
+    it('hono 5: the one of its requestId() middleware', async () => {
+        const app = new Hono();
+        app.use(requestId({ generator: () => 'hono-id' }));
+        app.onError(createApi().hono.errorHandler(quiet) as never);
+        app.get('/', () => { throw HttpError.conflict(); });
+        const id = async (sent?: string) => (await read(await app.request('/', { headers: sent ? { 'x-request-id': sent } : {} }))).json.request_id;
+        expect(await id()).toBe('hono-id');
+        expect(await id('theirs')).toBe('theirs');
+        expect(await id('not <acceptable>')).toBe('hono-id'); // what the log has
+    });
+});
+
+it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: a bare status, as router.allowedMethods() leaves, gets a body', async (_name, App) => {
+    const { koa: adapter } = createApi();
+    const app = new App();
+    app.use(adapter.errorHandler(quiet));
+    app.use(adapter.notFoundHandler());
+    app.use((ctx) => {
+        if (ctx.path === '/405') { ctx.status = 405; ctx.set('Allow', 'GET'); }
+        if (ctx.path === '/503') ctx.status = 503;
+        if (ctx.path === '/own') { ctx.status = 404; ctx.body = 'my own 404'; }
+        if (ctx.path === '/204') ctx.status = 204;
+        if (ctx.path === '/proxy') { ctx.respond = false; setImmediate(() => { ctx.res.writeHead(200).end('from upstream'); }); }
+        if (ctx.path === '/raw') ctx.res.end('raw');
+    });
+    const send = await serve(app.callback());
+    const res = await send('/405');
+    expect(res).toMatchObject({ status: 405, json: { status_code: 405 } });
+    expect(res.headers.get('allow')).toBe('GET');
+    expect((await send('/503')).headers.get('retry-after')).toBeNull();
+    expect((await send('/own')).text).toBe('my own 404');
+    expect((await send('/204')).status).toBe(204);
+    expect(await send('/proxy')).toMatchObject({ status: 200, text: 'from upstream' });
+    expect((await send('/raw')).text).toBe('raw');
 });
 
 describe('a client that hangs up is a 400, not our 502', () => {

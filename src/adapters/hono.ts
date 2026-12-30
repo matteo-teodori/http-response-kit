@@ -6,20 +6,28 @@
  * @example
  * ```ts
  * import { Hono } from 'hono';
- * import { honoErrorHandler } from 'http-response-kit/hono';
+ * import { honoErrorHandler, honoNotFoundHandler } from 'http-response-kit/hono';
  *
  * const app = new Hono();
  * app.onError(honoErrorHandler());
+ * app.notFound(honoNotFoundHandler());
  * ```
  *
  * @module adapters/hono
  */
 
-import { buildErrorPayload, extractRequestId, logToConsole, type AdapterOptions } from './shared';
+import { buildErrorPayload, logToConsole, requestIdOf, routeNotFound, type AdapterOptions } from './shared';
 
 /** Minimal structural view of a Hono context */
 export interface HonoLikeContext {
-    req: { header(name: string): string | undefined; raw?: { signal?: { aborted: boolean } } };
+    req: {
+        header(name: string): string | undefined;
+        method?: string;
+        path?: string;
+        raw?: { signal?: { aborted: boolean } };
+    };
+    /** Reads what middleware stored: Hono's own `requestId()` keeps the id under that name */
+    get?(key: any): unknown;
     res?: { headers: { get(name: string): string | null } };
     header?(name: string, value?: string): unknown;
     json(body: unknown, status?: number, headers?: Record<string, string>): unknown;
@@ -32,7 +40,9 @@ export interface HonoLikeContext {
 export function honoErrorHandler(options: AdapterOptions = {}) {
     return (err: unknown, c: HonoLikeContext): unknown => {
         const payload = buildErrorPayload(err, {
-            requestId: extractRequestId({ id: c.req.header(options.requestIdHeader ?? 'x-request-id') }, 'id'),
+            // The id of Hono's own middleware first: it is the header, unless that was not acceptable.
+            requestId:
+                requestIdOf(c.get?.('requestId')) ?? requestIdOf(c.req.header(options.requestIdHeader ?? 'x-request-id')),
             aborted: c.req.raw?.signal?.aborted,
             getHeader: (name) => c.res?.headers.get(name),
             removeHeader: (name) => c.header?.(name, undefined),
@@ -47,4 +57,10 @@ export function honoErrorHandler(options: AdapterOptions = {}) {
             ...payload.headers,
         });
     };
+}
+
+/** Hono `notFound` handler producing a consistent 404 body */
+export function honoNotFoundHandler(options: AdapterOptions = {}) {
+    const answer = honoErrorHandler(options);
+    return (c: HonoLikeContext): unknown => answer(routeNotFound(c.req.method, c.req.path), c);
 }

@@ -205,11 +205,13 @@ app.use(express.errorHandler({ onError: (err, requestId) => logger.error({ err, 
 fastifyApp.setErrorHandler(fastify.errorHandler());
 fastifyApp.setNotFoundHandler(fastify.notFoundHandler());
 
-// Koa — register FIRST
+// Koa — register both FIRST, in this order
 koaApp.use(koa.errorHandler());
+koaApp.use(koa.notFoundHandler());
 
-// Hono (its types need the cast)
-honoApp.onError(hono.errorHandler() as ErrorHandler);
+// Hono
+honoApp.onError(hono.errorHandler());
+honoApp.notFound(hono.notFoundHandler());
 ```
 
 Prefer the individual subpaths? Import them directly, but pass `{ kit }` explicitly:
@@ -421,7 +423,9 @@ api.ok(user);                       // includes request_id
 api.error(HttpError.notFound());    // includes request_id
 ```
 
-An explicit `requestId` passed to a call always wins over the provider.
+An explicit `requestId` passed to a call always wins over the provider. In the adapters the
+provider comes first, then the id of Hono's `requestId()`, then the `x-request-id` header,
+then `request.id` on Fastify, so that the client and `onError` always get the same one.
 
 ## JSON Schema & OpenAPI
 
