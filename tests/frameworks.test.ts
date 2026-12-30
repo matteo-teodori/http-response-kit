@@ -1,0 +1,57 @@
+/**
+ * What every adapter promises, checked on every supported framework (see
+ * tests/support/frameworks.ts for why mocks are not enough).
+ */
+import { describe, expect, it, vi } from 'vitest';
+import type { Request, Response } from 'express';
+import express from 'express';
+import { createApi } from '../src/api';
+import { HttpError } from '../src/errors/HttpError';
+import { express4, frameworks, serve } from './support/frameworks';
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+describe.each(Object.entries(frameworks))('%s', (_name, start) => {
+    it('sends an HttpError: status, message, headers, request id', async () => {
+        const send = await start({ fail: () => { throw HttpError.tooManyRequests('Slow down', 7); } });
+        const res = await send('/fail', { headers: { 'x-request-id': 'r-1' } });
+        expect(res.status).toBe(429);
+        expect(res.headers.get('content-type')).toMatch(/^application\/json/);
+        expect(res.headers.get('retry-after')).toBe('7');
+        expect(res.json).toMatchObject({ success: false, status_code: 429, retry_after: 7, request_id: 'r-1', error: { message: 'Slow down' } });
+    });
+
+    it('hides an unknown error, and gives it to onError', async () => {
+        const onError = vi.fn();
+        const send = await start({ options: { onError }, fail: () => { throw new Error('secret dsn'); } });
+        const res = await send('/fail', { headers: { 'x-request-id': 'r-2' } });
+        expect(res.status).toBe(500);
+        expect(res.text).not.toContain('secret');
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 500, message: 'secret dsn' }), 'r-2');
+    });
+
+    it.each([
+        ['throws', () => { throw new Error('secret log service'); }],
+        ['rejects', async () => { throw new Error('secret log service'); }],
+    ] as Array<[string, () => void]>)('answers as usual when the onError hook %s', async (_how, onError) => {
+        const onHookError = vi.fn();
+        const send = await start({ config: { onHookError }, options: { onError }, fail: () => { throw HttpError.notFound('No such order'); } });
+        const res = await send('/fail');
+        expect(res.status).toBe(404);
+        expect(res.json.error.message).toBe('No such order');
+        await settle();
+        expect(onHookError).toHaveBeenCalledExactlyOnceWith('onError', new Error('secret log service'));
+    });
+});
+
+describe.each([['express 4', express4], ['express 5', express]])('%s: asyncHandler()', (_name, create) => {
+    it('never lets a request through after an empty rejection', async () => {
+        const { express: adapter } = createApi();
+        const app = create();
+        app.get('/admin', adapter.asyncHandler(() => Promise.reject()) as never, (_req: Request, res: Response) => { res.json({ secret: true }); });
+        app.use(adapter.errorHandler({ onError: () => undefined }));
+        const res = await (await serve(app))('/admin');
+        expect(res.status).toBe(500);
+        expect(res.text).not.toContain('secret');
+    });
+});
