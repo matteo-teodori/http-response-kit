@@ -32,6 +32,17 @@ describe.each(Object.entries(frameworks))('%s', (_name, start) => {
         expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 500, message: 'secret dsn' }), 'r-2');
     });
 
+    it('limits the validation issues, but not those of an error with its own limit', async () => {
+        const issues = Array.from({ length: 5 }, (_, i) => ({ field: `f${i}`, message: 'Required' }));
+        const options = { onError: () => undefined, maxValidationErrors: 2 };
+        const sent = async (own?: number) => {
+            const send = await start({ options, fail: () => { throw HttpError.validation(issues, undefined, 422, { maxValidationErrors: own }); } });
+            return (await send('/fail')).json.error.errors.length as number;
+        };
+        expect(await sent()).toBe(2);
+        expect(await sent(4)).toBe(4);
+    });
+
     it.each(['standard', 'problem'] as const)('passes includeStack: false on, in the %s format', async (format) => {
         const send = await start({
             config: { format, isDevelopment: true },

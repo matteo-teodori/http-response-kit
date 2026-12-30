@@ -294,6 +294,16 @@ throw HttpError.validation([
 // → 422 with error.errors: [{ field, message, code }] (also in Problem Details)
 ```
 
+At most 1,000 issues are sent, the last of which says how many were left out: a request
+of 1 MB can be wrong in half a million places. `maxValidationErrors` changes the limit,
+on the kit, on the adapters, or for one error that has a reason to say more:
+`HttpError.validation(rows, undefined, 422, { maxValidationErrors: 5000 })`. The library
+that validates still checks everything, so bound your arrays as well
+(`z.array(item).max(50)`).
+
+Issues are sent as they are. Map them, do not pass on those of your validator: Zod, for
+one, can put the rejected value in `input`.
+
 ## HTTP headers
 
 ```typescript
@@ -398,6 +408,7 @@ createResponseKit({
   problemTypeBase: undefined,             // base URI for problem `type`
   exposeServerErrors: false,              // never enable in production
   hideSystemErrorCodes: false,            // true: ECONNREFUSED & co. stay in the logs
+  maxValidationErrors: 1000,              // validation issues sent for one error, at most
   customMessages: { 404: 'Not here' },    // default messages per status code
   messageResolver: (err) => undefined,    // i18n hook
   metadataSanitizer: (m) => m,            // strip PII/secrets

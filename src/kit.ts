@@ -22,6 +22,7 @@ import type {
 } from './types';
 import { HttpError, isHiddenOnPurpose } from './errors/HttpError';
 import { SystemErrorStatusMap } from './errors/system-errors';
+import { limitIssues } from './errors/validation';
 import { getSuccessDefinition } from './constants/success-definitions';
 import { HttpSuccessCode, HttpRedirectCode } from './constants/status-codes';
 import { clonePlain, shownMembers } from './clone';
@@ -188,6 +189,11 @@ export class ResponseKit {
         return override ?? (error.expose || isLifted);
     }
 
+    /** Limit on the validation issues to send: this call's, then the error's own, then the kit's. */
+    private maxIssues(error: HttpError, override: number | undefined): number | undefined {
+        return override ?? error.maxValidationErrors ?? this.config.maxValidationErrors;
+    }
+
     /** Whether the code stays on the server: that of a hidden system error, when the kit says so. */
     private hidesCode(error: HttpError, exposed: boolean): boolean {
         const isSystemCode = Object.hasOwn(SystemErrorStatusMap, error.errorCode ?? '');
@@ -321,7 +327,8 @@ export class ResponseKit {
 
         // Structured validation issues: field names and values, so they follow the message
         if (exposed && error.validationErrors?.length) {
-            Object.assign(response.error, this.serializable('validationErrors', { errors: error.validationErrors }));
+            const errors = limitIssues(error.validationErrors, this.maxIssues(error, config.maxValidationErrors));
+            Object.assign(response.error, this.serializable('validationErrors', { errors }));
         }
 
         // Stack trace + cause chain in development mode only (separate fields)
@@ -409,6 +416,7 @@ export class ResponseKit {
             typeBase: options.typeBase ?? this.config.problemTypeBase,
             requestId: this.resolveRequestId(options.requestId),
             includeStack: options.includeStack ?? this.isDevelopment(),
+            maxValidationErrors: this.maxIssues(httpError, options.maxValidationErrors),
             readExtensions: (extensions) => this.sanitized('extensions', () => shownMembers(extensions)),
         });
         problem.detail = this.resolveMessage(httpError, exposed);

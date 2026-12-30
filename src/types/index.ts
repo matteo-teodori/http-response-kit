@@ -71,6 +71,8 @@ export interface HttpErrorOptions {
     errorCode?: string;
     /** Structured validation issues (serialized as `error.errors` when the error is exposed) */
     validationErrors?: ValidationIssue[];
+    /** Limit on the issues sent for this error (default: that of the kit, 1,000) */
+    maxValidationErrors?: number;
     /** Extra HTTP headers to send with the error (merged into `getHeaders()`) */
     headers?: Record<string, string>;
     /** RFC 9457 `instance`: URI identifying this specific occurrence */
@@ -136,6 +138,8 @@ export interface ErrorResponseConfig {
     instance?: string;
     /** Force-expose (or hide) the error message regardless of `error.expose` */
     expose?: boolean;
+    /** Limit on the validation issues to send, regardless of the error's own and the kit's */
+    maxValidationErrors?: number;
 }
 
 // ============================================================================
@@ -213,6 +217,11 @@ export interface KitConfig {
      * error for the logs. Default: false.
      */
     hideSystemErrorCodes?: boolean;
+    /**
+     * Validation issues sent for one error, at most (default: 1,000). When there are
+     * more, the last one says how many were left out. `Infinity` sends them all.
+     */
+    maxValidationErrors?: number;
     /**
      * Fallback source for the correlation id when a `requestId` is not passed
      * explicitly to `success()` / `error()` / `problem()`. Wire it to an
@@ -339,6 +348,8 @@ export interface ProblemOptions {
     includeStack?: boolean;
     /** Force-expose (or hide) the error message */
     expose?: boolean;
+    /** Limit on the validation issues to send, regardless of the error's own and the kit's */
+    maxValidationErrors?: number;
     /** What to show of the error's own `extensions`: a kit passes them through its sanitizer. @internal */
     readExtensions?: (extensions: Record<string, unknown>) => Record<string, unknown>;
 }

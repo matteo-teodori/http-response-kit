@@ -34,6 +34,8 @@ export interface AdapterOptions {
      * yields the same status. Set to `400` for the traditional Bad Request.
      */
     validationStatus?: 400 | 422;
+    /** Limit on the validation issues sent for one error (default: that of the kit, 1,000) */
+    maxValidationErrors?: number;
 }
 
 /** Normalized payload ready to be sent by any framework */
@@ -82,25 +84,17 @@ export function buildErrorPayload(
 
     void notify(kit, () => options.onError?.(error, requestId));
 
-    const headers = error.getHeaders();
-
-    if (useProblem) {
-        return {
-            status: error.code,
-            headers,
-            contentType: PROBLEM_CONTENT_TYPE,
-            body: kit.problem(error, { requestId, includeStack: options.includeStack }),
-            error,
-        };
-    }
-
-    // `kit.error()` is always the standard envelope, so body and Content-Type
-    // stay consistent here (this is the `problem: false` / standard-format path).
+    const output = {
+        requestId,
+        includeStack: options.includeStack,
+        // An error with a limit of its own knows better than the settings of the whole application.
+        maxValidationErrors: error.maxValidationErrors ?? options.maxValidationErrors,
+    };
     return {
         status: error.code,
-        headers,
-        contentType: 'application/json; charset=utf-8',
-        body: kit.error(error, { requestId, includeStack: options.includeStack }),
+        headers: error.getHeaders(),
+        contentType: useProblem ? PROBLEM_CONTENT_TYPE : 'application/json; charset=utf-8',
+        body: useProblem ? kit.problem(error, output) : kit.error(error, output),
         error,
     };
 }

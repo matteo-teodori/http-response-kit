@@ -9,6 +9,7 @@ import { shownMembers } from '../clone';
 import { getErrorDefinition } from '../constants/error-definitions';
 import { adoptError, declaredStatus, type ForeignError } from './own-status';
 import { mapSystemError } from './system-errors';
+import { limitIssues } from './validation';
 
 /**
  * Cross-realm brand used to recognize `HttpError` instances WITHOUT `instanceof`.
@@ -222,8 +223,11 @@ export class HttpError extends Error {
     /** Stable application-level error code (e.g. "USER_NOT_FOUND") */
     readonly errorCode: string | undefined;
 
-    /** Structured validation issues */
+    /** Structured validation issues: all of them, whatever the limit on what is sent */
     readonly validationErrors: ValidationIssue[] | undefined;
+
+    /** Limit on the issues sent for this error, when it has its own */
+    readonly maxValidationErrors: number | undefined;
 
     /** Extra HTTP headers associated with this error */
     readonly headers: Record<string, string> | undefined;
@@ -274,6 +278,7 @@ export class HttpError extends Error {
         Object.defineProperty(this, HIDDEN_ON_PURPOSE, { value: options.expose === false });
         this.errorCode = options.errorCode;
         this.validationErrors = options.validationErrors;
+        this.maxValidationErrors = options.maxValidationErrors;
         this.headers = headers;
         this.instance = options.instance;
         this.problemType = options.type;
@@ -368,7 +373,7 @@ export class HttpError extends Error {
             problem.code = this.errorCode;
         }
         if (exposed && this.validationErrors?.length) {
-            problem.errors = this.validationErrors;
+            problem.errors = limitIssues(this.validationErrors, options.maxValidationErrors ?? this.maxValidationErrors);
         }
         if (options.requestId) {
             problem.request_id = options.requestId;
@@ -508,14 +513,18 @@ export class HttpError extends Error {
      *   { field: 'email', message: 'Invalid email format', code: 'invalid_format' },
      *   { field: 'age', message: 'Must be >= 18', code: 'too_small' },
      * ]);
+     *
+     * // An import that reports every bad row, not just the first 1,000
+     * throw HttpError.validation(rows, undefined, 422, { maxValidationErrors: 5000 });
      * ```
      */
     static validation(
         errors: ValidationIssue[],
         message = 'Validation failed',
-        code: number = 422
+        code: number = 422,
+        options: Omit<HttpErrorOptions, 'message' | 'validationErrors'> = {}
     ): HttpError {
-        return new HttpError(code, { message, validationErrors: errors, errorCode: 'VALIDATION_FAILED' });
+        return new HttpError(code, { errorCode: 'VALIDATION_FAILED', ...options, message, validationErrors: errors });
     }
 
     /** 423 Locked */

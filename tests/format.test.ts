@@ -139,6 +139,36 @@ describe('ResponseKit formatting (core behavior)', () => {
         });
     });
 
+    describe('limit on validation issues', () => {
+        const issues = (count: number) => Array.from({ length: count }, (_, i) => ({ field: `items.${i}`, message: 'Required' }));
+        const cut = (left: number) => ({ field: '(body)', message: `${left} more issues not shown`, code: 'issues_truncated' });
+
+        it('should send 1,000 at most in both formats, the last one counting the rest', () => {
+            const err = HttpError.validation(issues(4000));
+            for (const sent of [kit.error(err).error.errors!, kit.problem(err).errors!, err.toProblemDetails().errors!]) {
+                expect(sent).toHaveLength(1000);
+                expect(sent[998]).toEqual({ field: 'items.998', message: 'Required' });
+                expect(sent[999]).toEqual(cut(3001));
+            }
+            expect(err.validationErrors).toHaveLength(4000); // the logs can have them all
+            expect(kit.error(HttpError.validation(issues(1000))).error.errors).toEqual(issues(1000));
+        });
+
+        it('should follow this response, then the error, then the kit', () => {
+            const small = createResponseKit({ maxValidationErrors: 3 });
+            const own = HttpError.validation(issues(4000), undefined, 422, { maxValidationErrors: 2000 });
+            expect(small.error(HttpError.validation(issues(5))).error.errors).toEqual([...issues(2), cut(3)]);
+            expect(small.error(own).error.errors).toHaveLength(2000);
+            expect(small.problem(own, { maxValidationErrors: 2 }).errors).toEqual([...issues(1), cut(3999)]);
+            expect(createResponseKit({ maxValidationErrors: Infinity }).problem(HttpError.validation(issues(4000))).errors).toHaveLength(4000);
+        });
+
+        it('should keep the code and message of validation(), with the other options', () => {
+            const err = HttpError.validation(issues(1), undefined, 400, { metadata: { row: 7 } });
+            expect(err).toMatchObject({ code: 400, message: 'Validation failed', errorCode: 'VALIDATION_FAILED', metadata: { row: 7 } });
+        });
+    });
+
     describe('type guards', () => {
         it('should correctly identify success and error responses', () => {
             const success = kit.ok();
