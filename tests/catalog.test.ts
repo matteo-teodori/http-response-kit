@@ -33,6 +33,14 @@ describe('createErrorCatalog', () => {
         expect(Errors.LOUD_FAILURE().expose).toBe(true);
     });
 
+    it('should give every error its own copy of the metadata', () => {
+        const { QUOTA } = createErrorCatalog({ QUOTA: { status: 402, metadata: { docs: '/billing', limits: { seats: 1 } } } });
+        const first = QUOTA().metadata!;
+        first.customer = 'alice@example.com';
+        (first.limits as { seats: number }).seats = 99;
+        expect(QUOTA().metadata).toEqual({ docs: '/billing', limits: { seats: 1 } });
+    });
+
     it('should pass through options (metadata, retryAfter)', () => {
         const err = Errors.USER_NOT_FOUND(undefined, { metadata: { id: 42 } });
         expect(err.metadata).toEqual({ id: 42 });

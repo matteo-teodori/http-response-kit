@@ -9,6 +9,7 @@
  */
 
 import type { CatalogEntry, HttpErrorOptions } from '../types';
+import { clonePlain } from '../clone';
 import { HttpError } from './HttpError';
 
 /** A factory produced by {@link createErrorCatalog} */
@@ -46,7 +47,9 @@ export function createErrorCatalog<T extends Record<string, CatalogEntry>>(
                 message: message ?? entry.message ?? options.message,
                 errorCode: String(key),
                 expose: options.expose ?? entry.expose,
-                metadata: options.metadata ?? entry.metadata,
+                // A copy: the entry outlives the request, and what one request writes into
+                // `err.metadata` must not be sent to the following ones.
+                metadata: options.metadata ?? clonePlain(entry.metadata),
             });
     }
 
