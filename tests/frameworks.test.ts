@@ -149,6 +149,42 @@ describe.each(Object.entries(frameworks))('%s', (_name, start) => {
         expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 500, message: 'secret dsn' }), 'r-2');
     });
 
+    it('keeps the status when a header cannot be sent: that header is dropped and reported', async () => {
+        const onHookError = vi.fn();
+        const headers = { 'WWW-Authenticate': 'Bearer', 'X-Reason': 'L’utente non esiste', 'X Y': 'v' };
+        const send = await start({ config: { onHookError }, fail: () => { throw new HttpError(401, { message: 'Who are you?', headers }); } });
+        const res = await send('/fail');
+        expect(res).toMatchObject({ status: 401, json: { error: { message: 'Who are you?' } } });
+        expect(res.headers.get('www-authenticate')).toBe('Bearer');
+        expect(res.headers.get('x-reason')).toBeNull();
+        expect(onHookError.mock.calls.map(([source]) => source)).toEqual(['headers', 'headers']);
+
+        const foreign = createError(401, 'Who are you?', { headers: { 'WWW-Authenticate': 'Bearer error_description="L’utente non esiste"' } });
+        const sendForeign = await start({ config: { onHookError }, fail: () => { throw foreign; } });
+        expect((await sendForeign('/fail')).status).toBe(401);
+        expect(onHookError).toHaveBeenCalledTimes(3);
+    });
+
+    it('removes the headers of the answer that was not given', async () => {
+        const promised = {
+            'Content-Encoding': 'br', 'Content-Length': '3', 'Transfer-Encoding': 'chunked', Trailer: 'Server-Timing',
+            'Content-Range': 'bytes 0-2/9', 'Content-Disposition': 'attachment; filename="report.csv"',
+            'Content-Digest': 'sha-256=:x:', 'Repr-Digest': 'sha-256=:x:', Digest: 'sha-256=x', 'Content-MD5': 'x',
+            ETag: '"v1"', 'Last-Modified': 'Wed, 01 Jan 2025 00:00:00 GMT', Expires: 'Fri, 01 Jan 2100 00:00:00 GMT', 'Cache-Control': 'private, max-age=3600',
+            'CDN-Cache-Control': 'max-age=3600', 'Cloudflare-CDN-Cache-Control': 'max-age=3600', 'Vercel-CDN-Cache-Control': 'max-age=3600', 'Surrogate-Control': 'max-age=3600',
+        };
+        const kept = { 'Content-Language': 'it', 'X-Keep': 'yes' };
+        const after = async (headers: Record<string, string>) => {
+            const send = await start({ fail: (setHeader) => { for (const [k, v] of Object.entries(headers)) setHeader(k, v); throw new Error('boom'); } });
+            return send('/fail');
+        };
+        const res = await after({ ...promised, ...kept });
+        expect(res.json.status_code).toBe(500); // it could be decoded
+        for (const [name, value] of Object.entries(promised)) expect(res.headers.get(name), name).not.toBe(value);
+        for (const [name, value] of Object.entries(kept)) expect(res.headers.get(name), name).toBe(value);
+        expect((await after({ 'Content-Range': 'bytes */9' })).headers.get('content-range')).toBe('bytes */9'); // for a 416
+    });
+
     it('limits the validation issues, but not those of an error with its own limit', async () => {
         const issues = Array.from({ length: 5 }, (_, i) => ({ field: `f${i}`, message: 'Required' }));
         const options = { onError: () => undefined, maxValidationErrors: 2 };
@@ -181,6 +217,14 @@ describe.each(Object.entries(frameworks))('%s', (_name, start) => {
         await settle();
         expect(onHookError).toHaveBeenCalledExactlyOnceWith('onError', new Error('secret log service'));
     });
+});
+
+it.each([
+    ['no-store', true], ['private', true], ['max-age=0, must-revalidate', true], ['public, max-age=0', true],
+    ['private, max-age=3600', false], ['public', false], ['max-age=0, s-maxage=60', false], ['max-age=0, stale-if-error=60', false],
+])('an error keeps `Cache-Control: %s`: %s', async (policy, isKept) => {
+    const send = await frameworks['express 5']!({ fail: (setHeader) => { setHeader('Cache-Control', policy); throw HttpError.notFound(); } });
+    expect((await send('/fail')).headers.get('cache-control')).toBe(isKept ? policy : null);
 });
 
 describe.each([['express 4', express4], ['express 5', express]])('%s: asyncHandler()', (_name, create) => {

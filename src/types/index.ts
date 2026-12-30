@@ -73,7 +73,11 @@ export interface HttpErrorOptions {
     validationErrors?: ValidationIssue[];
     /** Limit on the issues sent for this error (default: that of the kit, 1,000) */
     maxValidationErrors?: number;
-    /** Extra HTTP headers to send with the error (merged into `getHeaders()`) */
+    /**
+     * Extra HTTP headers to send with the error (merged into `getHeaders()`). CR, LF and NUL
+     * are refused here. The adapters drop a header that Node would not send for another
+     * character, such as a typographic apostrophe, and report it to `onHookError`.
+     */
     headers?: Record<string, string>;
     /** RFC 9457 `instance`: URI identifying this specific occurrence */
     instance?: string;
@@ -235,11 +239,12 @@ export interface KitConfig {
      * Notified when a user hook (`messageResolver`, `metadataSanitizer`,
      * `responseTransformer`, `requestIdProvider`) throws or returns something
      * unusable, a promise included (hooks are synchronous), and when an adapter's
-     * `onError` throws or rejects (which goes to `console.error` if this one is not
-     * set). Also, under the names `metadata`, `extensions`, `validationErrors` and
-     * `additionalFields`, when a member had to be left out because JSON cannot carry
-     * it. The kit always falls back to safe default behavior; this hook only surfaces
-     * the failure for logging. Its own failures are swallowed.
+     * `onError` throws or rejects. Also when something had to be left out of an answer:
+     * `metadata`, `extensions`, `validationErrors` or `additionalFields` that JSON cannot
+     * carry, one of the `headers` that Node cannot send. The kit always falls back to
+     * safe default behavior; this hook only surfaces the failure for logging. Its own
+     * failures are swallowed. Without it, what an adapter has to tell (`onError`,
+     * `headers`) goes to `console.error`.
      */
     onHookError?: (hook: string, error: unknown) => void;
 }

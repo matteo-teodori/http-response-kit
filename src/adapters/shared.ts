@@ -52,8 +52,9 @@ export interface Exchange {
      * which do not use the one set before a failure either.
      */
     status?(error: ForeignError): number | undefined;
-    /** Reads a header already set on OUR response */
+    /** Reads and removes a header already set on OUR response */
     getHeader(name: string): unknown;
+    removeHeader(name: string): void;
     /** Whether the framework itself made this error, so that its status is for our client */
     isNative(error: ForeignError): boolean;
     /** The headers of a native error, where they are not in its `headers` */
@@ -102,6 +103,39 @@ function toHttpError(err: unknown, exchange: Exchange): HttpError {
 function delayOf(error: HttpError, exchange: Exchange): number | Date | undefined {
     const isDefault = error.retryAfter === undefined || error.retryAfter === getErrorDefinition(error.code).retryAfter;
     return isDefault && [403, 429, 503].includes(error.code) ? parseRetryAfter(exchange.getHeader('retry-after')) : undefined;
+}
+
+/** What a handler says about the answer that it then fails to give */
+const ABANDONED_HEADERS = [
+    'content-encoding', 'content-length', 'transfer-encoding', 'trailer', 'content-disposition', 'etag', 'last-modified',
+    'content-digest', 'repr-digest', 'digest', 'content-md5',
+    'expires', 'cdn-cache-control', 'cloudflare-cdn-cache-control', 'vercel-cdn-cache-control', 'surrogate-control',
+];
+
+/**
+ * Removes them. On an error they make the message or its body unreadable, save it as `report.csv`,
+ * or let a cache keep it for as long as the real answer. `Content-Language` stays: what sets it
+ * is an i18n middleware, for the errors as well.
+ */
+function dropAbandonedHeaders(exchange: Exchange): void {
+    const read = (name: string): string => String(exchange.getHeader(name) ?? '');
+    ABANDONED_HEADERS.forEach((name) => exchange.removeHeader(name));
+    // `bytes */1234` is what a 416 has to say.
+    if (!read('content-range').includes('*/')) {
+        exchange.removeHeader('content-range');
+    }
+    // Only a policy that forbids can stay: with `private, max-age=3600` the browser keeps the error.
+    const policy = read('cache-control');
+    const isForbidding =
+        /no-store|no-cache/i.test(policy) || (/private|max-?age/i.test(policy) && !/=[\s"0]*[1-9]/.test(policy));
+    if (!isForbidding) {
+        exchange.removeHeader('cache-control');
+    }
+}
+
+/** Whether node:http and Fetch accept the header: a token and a field value (RFC 9110 §5). */
+function isSendableHeader(name: string, value: string): boolean {
+    return /^[\w!#$%&'*+.^`|~-]+$/.test(name) && /^[\t\x20-\x7e\x80-\xff]*$/.test(value);
 }
 
 /** For a kit without `onHookError`. Only the stack: an HTTP client's error also shows the request, token included. */
@@ -162,6 +196,14 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
     }
 
     const delay = delayOf(error, exchange);
+    dropAbandonedHeaders(exchange);
+    const own = { ...error.getHeaders(), ...(delay !== undefined && { 'Retry-After': formatRetryAfter(delay) }) };
+    const headers = Object.entries(own).filter(([name, value]) => {
+        if (isSendableHeader(name, value)) return true;
+        // A translated text is enough: Node would throw, and a 401 become its 500.
+        report('headers', new TypeError(`Header ${JSON.stringify(name)} cannot be sent and was dropped`));
+        return false;
+    });
     const output = {
         requestId,
         includeStack: options.includeStack,
@@ -170,7 +212,7 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
     };
     return {
         status: error.code,
-        headers: { ...error.getHeaders(), ...(delay !== undefined && { 'Retry-After': formatRetryAfter(delay) }) },
+        headers: Object.fromEntries(headers),
         contentType: useProblem ? PROBLEM_CONTENT_TYPE : 'application/json; charset=utf-8',
         body: useProblem ? kit.problem(error, output) : kit.error(error, { ...output, retryAfter: delay }),
     };

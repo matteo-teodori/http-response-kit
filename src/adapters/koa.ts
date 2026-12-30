@@ -28,6 +28,7 @@ export interface KoaLikeContext {
     req?: { aborted?: boolean };
     app?: { emit?(event: string, ...args: any[]): unknown };
     set(name: string, value: string): void;
+    remove?(name: string): void;
 }
 
 /**
@@ -43,6 +44,7 @@ export function koaErrorHandler(options: AdapterOptions = {}) {
                 requestId: extractRequestId(ctx.request?.headers ?? ctx.headers, options.requestIdHeader),
                 aborted: ctx.req?.aborted,
                 getHeader: (name) => ctx.response?.get(name),
+                removeHeader: (name) => ctx.remove?.(name),
                 // co-body's mark on a body that does not parse. A SyntaxError with a status proves
                 // nothing by itself: superagent makes one of an upstream's answer.
                 isNative: ({ name, status, body }) => name === 'SyntaxError' && status === 400 && typeof body === 'string',

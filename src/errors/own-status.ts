@@ -68,7 +68,8 @@ export function adoptError(error: ForeignError, status: number, headers: unknown
     const own: Record<string, string> = {};
     for (const [name, value] of Symbol.iterator in source ? (source as Iterable<[string, unknown]>) : Object.entries(source)) {
         const key = name.toLowerCase();
-        // Without CR, LF and NUL, which the constructor refuses.
+        // Without CR, LF and NUL, which the constructor refuses. What else Node cannot send is dropped by
+        // the adapter, which says so.
         if (ERROR_HEADERS.has(key) && !/[\r\n\0]/.test(String(value))) own[key] = String(value);
     }
     return wrapError(error, status, {

@@ -37,6 +37,7 @@ export interface ExpressLikeResponse {
     status(code: number): ExpressLikeResponse;
     getHeader?(name: string): unknown;
     setHeader(name: string, value: string): unknown;
+    removeHeader?(name: string): unknown;
     json(body: unknown): unknown;
 }
 
@@ -64,6 +65,7 @@ export function errorHandler(options: AdapterOptions = {}): ExpressErrorHandler 
             aborted: req.aborted,
             status: () => res.statusCode,
             getHeader: (name) => res.getHeader?.(name),
+            removeHeader: (name) => res.removeHeader?.(name),
             // The router's mark on a path parameter that does not decode. Bodies have `expose`.
             isNative: ({ name, status }) => name === 'URIError' && status === 400,
             // As Express itself, which says nothing when the `env` of the app is "test".

@@ -21,6 +21,7 @@ import { buildErrorPayload, extractRequestId, logToConsole, type AdapterOptions 
 export interface HonoLikeContext {
     req: { header(name: string): string | undefined; raw?: { signal?: { aborted: boolean } } };
     res?: { headers: { get(name: string): string | null } };
+    header?(name: string, value?: string): unknown;
     json(body: unknown, status?: number, headers?: Record<string, string>): unknown;
 }
 
@@ -34,6 +35,7 @@ export function honoErrorHandler(options: AdapterOptions = {}) {
             requestId: extractRequestId({ id: c.req.header(options.requestIdHeader ?? 'x-request-id') }, 'id'),
             aborted: c.req.raw?.signal?.aborted,
             getHeader: (name) => c.res?.headers.get(name),
+            removeHeader: (name) => c.header?.(name, undefined),
             // An HTTPException, recognized as Hono's own handler does. Its headers are in its `res`.
             isNative: ({ getResponse }) => typeof getResponse === 'function',
             nativeHeaders: ({ res }) => (res as { headers?: unknown } | undefined)?.headers,

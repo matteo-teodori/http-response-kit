@@ -37,6 +37,7 @@ export interface FastifyLikeReply {
     status(code: number): FastifyLikeReply;
     getHeader?(name: string): unknown;
     header(name: string, value: string): FastifyLikeReply;
+    removeHeader?(name: string): unknown;
     send(body: unknown): unknown;
 }
 
@@ -75,6 +76,7 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         aborted: request.raw?.aborted,
         status: (foreign) => statusOf(reply, foreign),
         getHeader: (name) => reply.getHeader?.(name),
+        removeHeader: (name) => reply.removeHeader?.(name),
         // The name that @fastify/error gives, for an application too. Not the code (`FST_...`): the JSON
         // error of another Fastify service, copied onto an Error, has it. The rest is how Fastify's
         // documentation tells a content type parser to report a bad body.
