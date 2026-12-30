@@ -21,7 +21,7 @@ the contract.
 The **wire format** (the JSON shapes of success/error/problem responses) is
 additionally governed by the language-agnostic [specification](spec/SPEC.md),
 which carries its own version. A change that alters required output is a new
-spec major.
+spec major, except a security fix, which may tighten it in a minor.
 
 ## Stability commitments
 
@@ -36,11 +36,25 @@ spec major.
 
 ## Supported runtimes
 
-- **Node.js:** the versions listed in `engines` (currently `>= 20`). We test the
-  active LTS lines and Current. Dropping a Node major is a breaking change.
-- **TypeScript:** the latest ecosystem-compatible release. The 7.0 native-port
-  compiler will be adopted once the surrounding tooling (typescript-eslint,
-  declaration bundling) supports it.
+- **Node.js:** the versions listed in `engines` (currently `>= 20`). CI runs every
+  major from the oldest supported one to the active LTS. Dropping a Node major is a
+  breaking change. **Node 20** reached end-of-life on 2026-04-30: it is deprecated as
+  of 2.2.0, and still tested in every 2.x.
+- **Frameworks:** the adapters are tested against Express 4 and 5, Fastify 5, Koa 2
+  and 3, Hono 4 and 5.
+- **TypeScript:** the published declarations work from TypeScript 5.0 to 7.1, in every
+  module resolution mode. The package itself is built with 6.0 until typescript-eslint
+  supports 7.
+
+## What 3.0 will change
+
+- The syscall code of a hidden error is not sent (`hideSystemErrorCodes` becomes `true`).
+- 429 and 503 send no `Retry-After` unless you give one. Today they say 60 seconds.
+- `HttpError.fromError(err, 4xx)` hides the text of an unknown error.
+- `err.toJSON()` gives the view that is safe for clients.
+- 413 and 422 take their RFC 9110 names, Content Too Large and Unprocessable Content.
+- `success()` refuses statuses that are not successes.
+- Node 20, `CatalogEntry.title` and `ErrorResponseConfig.instance` are removed.
 
 ## Reporting issues
 

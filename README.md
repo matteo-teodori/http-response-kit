@@ -17,7 +17,7 @@
 - ✅ **Domain error catalogs** — stable machine-readable codes (`USER_NOT_FOUND`) decoupled from HTTP status
 - ✅ **Structured validation errors** — standard `errors: [{ field, message, code }]` shape
 - ✅ **Zero global state** — every `createResponseKit()` is an isolated instance; safe for multi-tenant / multi-package setups
-- ✅ **Framework adapters** — Express, Fastify, Koa, Hono via subpath exports (still zero dependencies)
+- ✅ **Framework adapters** — Express 4/5, Fastify 5, Koa 2/3, Hono 4/5 via subpath exports, tested on the real frameworks (still zero dependencies)
 - ✅ **Socket/system error mapping** — ECONNREFUSED, ETIMEDOUT, DNS and undici/fetch failures automatically become the correct 502/503/504
 - ✅ **Correlation IDs** — `request_id` support end-to-end, header extraction in adapters
 - ✅ **HTTP header helpers** — `Retry-After`, `WWW-Authenticate`, custom headers via `getHeaders()`
@@ -32,7 +32,8 @@
 npm install http-response-kit
 ```
 
-Requires Node.js >= 20 (Node 18 reached end-of-life in April 2025).
+Requires Node.js >= 20. Node 20 itself reached end-of-life in April 2026 and is deprecated
+here: see [SUPPORT.md](SUPPORT.md).
 
 ## Quick Start
 
@@ -86,6 +87,19 @@ in development mode (`NODE_ENV` is `development` at run time, or `isDevelopment:
 or when you pass `includeStack: true`. Leave `isDevelopment` out rather than writing
 `isDevelopment: process.env.NODE_ENV === 'development'`: some bundlers replace that
 expression with `true`, in production too.
+
+`expose` is about the text and the data of an error. What you write for the client is sent
+anyway: `errorCode`, `headers`, `instance`, and the `extensions` or `additionalFields` of a
+single response. Three places need your attention:
+
+- **`HttpError.fromError(err, 400)` exposes the original text**, because the status is a
+  4xx. Use it only for errors whose text you know; otherwise throw your own error, with
+  `cause: err`.
+- **`JSON.stringify(err)` contains the original message and the metadata**: never put an
+  `HttpError` in `data` or `metadata`. It leaves out the extensions, the headers, the stack
+  and the cause: for the logs, give `err` itself to the logger.
+- **`messageResolver` has the last word**, for 5xx too. Without a translation it must return
+  `undefined`, never `err.message`.
 
 ## RFC 9457 Problem Details
 
@@ -189,7 +203,6 @@ every adapter together so they can't diverge:
 
 ```typescript
 import { createApi } from 'http-response-kit';
-import type { ErrorHandler } from 'hono';
 
 // One call → a kit + adapters that always agree on casing/format
 export const { kit, express, fastify, koa, hono } = createApi({
@@ -201,7 +214,7 @@ export const { kit, express, fastify, koa, hono } = createApi({
 app.use(express.notFoundHandler());
 app.use(express.errorHandler({ onError: (err, requestId) => logger.error({ err, requestId }) }));
 
-// Fastify (maps AJV validation errors to structured issues automatically)
+// Fastify — see also the section below
 fastifyApp.setErrorHandler(fastify.errorHandler());
 fastifyApp.setNotFoundHandler(fastify.notFoundHandler());
 
@@ -223,33 +236,64 @@ app.use(notFoundHandler());
 app.use(errorHandler({ kit, onError: (err, id) => logger.error({ err, requestId: id }) }));
 ```
 
-**Express 4 async routes:** Express 4 does not await handlers, so a rejected
-promise escapes the error pipeline and crashes the process. Wrap async routes
-with `asyncHandler()` (Express 5 handles this natively). In TypeScript its parameters
-need a type:
+Every adapter answers with the headers of the error (`Retry-After`, ...), echoes the
+request id as `request_id`, and emits Problem Details when `format: 'problem'` is
+configured. `onError` is called with every error and may be async. Without it, or if it
+fails, unexpected errors go to the framework's own log: `request.log` on Fastify, the
+`error` event on Koa, `console.error` on Express and Hono.
+
+### Express 4 async routes
+
+Express 4 does not await handlers, so a rejected promise escapes the error pipeline
+and crashes the process. Wrap async routes with `asyncHandler()` (Express 5 handles
+this natively):
 
 ```typescript
 import { asyncHandler } from 'http-response-kit/express';
 
-app.get('/users/:id', asyncHandler(async (req: any, res: any) => {
+app.get('/users/:id', asyncHandler(async (req, res) => {
   const user = await findUser(req.params.id);
   if (!user) throw HttpError.notFound('User not found');
   res.json(kit.ok(user));
 }));
 ```
 
-Every adapter: sets error headers (`Retry-After`, ...), extracts `x-request-id`
-(configurable) and echoes it as `request_id`, and emits Problem Details when
-`format: 'problem'` is configured. `onError` is called with every error. Without it, or
-if it fails, unexpected errors go to the framework's own log: `request.log` on Fastify,
-the `error` event on Koa, `console.error` on Express and Hono. The Fastify
-adapter maps schema-validation errors to **422** by default (aligned with
-`HttpError.validation()`); pass `validationStatus: 400` to restore Bad Request.
+### Fastify
 
-**Fastify:** a `statusCode` that you put on a plain error is not used, because an
-upstream's would look the same. The `err.statusCode = 418; throw err` of Fastify's
-documentation is therefore answered with a 500: throw
-`new HttpError(418, { message: '...' })` instead.
+```typescript
+import Fastify from 'fastify';
+
+const onError = fastify.errorHandler();
+const server = Fastify({
+  frameworkErrors: onError,         // malformed or too long URLs, refused before any route
+  requestIdHeader: 'x-request-id',  // request.id, your log and `request_id` are then the same
+});
+server.setErrorHandler(onError);
+server.setNotFoundHandler(fastify.notFoundHandler());
+```
+
+**Throw an `HttpError` where Fastify's documentation sets `err.statusCode`.** The adapter
+does not use a `statusCode` found on a plain error, because an upstream's looks the same:
+`err.statusCode = 418; throw err` is answered with a 500. Write this instead:
+
+```typescript
+throw new HttpError(418, { message: 'Short and stout' });
+```
+
+A limiter of your own must write `Retry-After` only when it refuses, or together with
+`X-RateLimit-Remaining`: on a bare 403 or 429 that header tells the adapter that the status
+is yours.
+
+Requests that do not match their schema get structured `errors` and the same **422** as
+`HttpError.validation()`; `validationStatus: 400` gives the traditional Bad Request, and an
+`HttpError` returned by `schemaErrorFormatter` is sent as it is. A validator wired by hand is
+understood when its error comes from Zod, Valibot, Joi, Yup or Superstruct. Whatever else it
+gives or throws can be a bug, and is a 500: from another library, make an
+`HttpError.validation()`.
+
+A route may document its errors in its response schema: the adapter's answers do not pass
+through it, so they arrive complete. The Zod type provider does not accept JSON Schema, but
+`z.fromJSONSchema(errorResponseSchema)` gives it the one of this library.
 
 ### Which statuses reach the client
 
@@ -272,10 +316,13 @@ it throws a plain `SyntaxError`, the same that an upstream's answer gives.
 `validator('json', ...)` answers with the 400.
 
 Some middleware puts a bare `status` on its errors, exactly like an SDK (`express-jwt`,
-`express-oauth2-jwt-bearer`, `express-openapi-validator`), or none (`multer`). Tell them
-apart in one line before the error handler:
+`express-oauth2-jwt-bearer`, `express-openapi-validator`), or none (`multer`). One line
+before the error handler tells them apart:
 
 ```typescript
+import type { NextFunction, Request, Response } from 'express';
+import { UnauthorizedError } from 'express-jwt';
+
 app.use((err: unknown, _req: Request, _res: Response, next: NextFunction) => {
   const headers = { 'WWW-Authenticate': 'Bearer' };
   next(err instanceof UnauthorizedError ? new HttpError(401, { headers }) : err);
@@ -383,11 +430,20 @@ api.paginatedCursor(users, { nextCursor: 'eyJpZCI6NDJ9', limit: 20 });
 // metadata.pagination: { next_cursor, limit, has_next, has_prev }
 ```
 
-## No-content responses (204 / 304)
+## The HTTP status is yours to set
 
-`kit.noContent()` (204) and `kit.notModified()` (304) omit `data` — but 204/205/304
-carry **no HTTP body at all**. The kit only shapes the body; whether one is sent is
-the transport's job, so end these responses without a body:
+The kit shapes the body, and only the error adapters touch the response. `created()` writes
+`status_code: 201` in the body, not on the wire:
+
+```typescript
+res.status(201).json(api.created(user));   // Express
+reply.code(201).send(api.created(user));   // Fastify
+c.json(api.created(user), 201);            // Hono
+```
+
+204, 205 and 304 carry **no HTTP body at all**. `kit.noContent()` and `kit.notModified()`
+omit `data`, but whether a body is sent is the transport's job, so end these responses
+without one:
 
 ```typescript
 res.status(204).end();   // not res.status(204).json(api.noContent())
@@ -450,6 +506,11 @@ validate the real output:
 const { successResponseSchema, errorResponseSchema } = schemas({ casing: 'camel' });
 ```
 
+The ready-made OpenAPI responses (`NotFound`, `TooManyRequests`, ...) describe the
+envelope. With `format: 'problem'`, reference `#/components/responses/Problem` instead.
+Every call of `schemas()` returns new objects with the same `$id`: compile each schema once
+per Ajv instance.
+
 ## Configuration reference
 
 ```typescript
@@ -464,10 +525,10 @@ createResponseKit({
   maxValidationErrors: 1000,              // validation issues sent for one error, at most
   customMessages: { 404: 'Not here' },    // default messages per status code
   messageResolver: (err) => undefined,    // i18n hook
-  metadataSanitizer: (m) => m,            // strip PII/secrets
+  metadataSanitizer: (m) => m,            // strip PII/secrets from the metadata and extensions of errors
   responseTransformer: (r) => r,          // last-mile shape transformer
   requestIdProvider: () => undefined,     // e.g. () => ctx.getRequestId() (AsyncLocalStorage)
-  onHookError: (hook, err) => {},         // notified if a user hook throws (kit falls back safely)
+  onHookError: (hook, err) => {},         // told when a hook fails (kit falls back safely)
 });
 ```
 
@@ -475,13 +536,17 @@ Hooks are synchronous and resilient: if `messageResolver`, `metadataSanitizer`,
 `responseTransformer` or `requestIdProvider` throws or returns something unusable, a
 promise included, the kit falls back to safe defaults (a failing hook never turns a
 404 into a 500) and reports via `onHookError`. The same goes for an adapter's
-`onError` that throws or rejects: without `onHookError` it goes to `console.error`.
+`onError` that throws or rejects. `onHookError` is also told when something had to be left
+out of an answer: a header that Node cannot send, or data that JSON cannot carry. (A BigInt
+in `metadata` is sent as a decimal string; a member with a cycle in it is dropped.) Without
+it, a failing `onError` and a dropped header go to `console.error`.
 
 `responseTransformer` receives a copy of the plain objects and arrays in the
 response. Class instances (dates, ORM entities) are your own objects, not copies:
 return new ones instead of editing them in place.
 
-`kit.configure(partial)` merges further settings into that instance only.
+`kit.configure(partial)` merges further settings into that instance only. Members that are
+`undefined` leave the setting as it is.
 
 **Note on `casing`:** it converts the *envelope* keys only (top-level members,
 `error` members, `metadata.pagination` keys). Your `data` payload and custom
@@ -545,6 +610,21 @@ pick one profile per API and stick to it:
 | **RFC 9457 / Problem Details** | `format: 'problem'` | You want a standards-first, interoperable error contract (`application/problem+json`). Recommended for public APIs. |
 | **camelCase envelope** | `casing: 'camel'` | Your clients are JS/TS-first and expect camelCase keys. Generate matching schemas with `schemas({ casing: 'camel' })`. |
 
+The same error does not carry the same things in the two formats:
+
+| | `error()` | `problem()` |
+|---|---|---|
+| `metadata`, `timestamp`, `retry_after` in the body | yes | no (the delay is in the `Retry-After` header) |
+| `extensions` | inside `metadata` | as members of the problem |
+| `type` given to the error, `instance` | no | yes |
+| `code`, validation issues, stack in development mode | yes | yes |
+| `responseTransformer` | runs | does not run |
+| `casing: 'camel'` | `requestId` | `request_id`: member names follow the RFC |
+
+**Types:** `SuccessResponse` and `ErrorResponse` describe the snake_case envelope. On a
+`casing: 'camel'` kit `body.status_code` compiles and is `undefined`: take the HTTP status
+from the error (`err.code`) or from what you passed in.
+
 **Direction:** the standard envelope and RFC 9457 are both first-class today. The
 project's recommended contract for **error** responses is **RFC 9457**, because
 it is an interoperable standard a client can rely on without bespoke knowledge.
@@ -581,7 +661,7 @@ shows the complete reference. Key entry points:
 |--------|---------|
 | `createResponseKit()` | THE entry point: isolated formatter instances (`ok`, `error`, `problem`, `paginated`, ...) |
 | `createApi()` | Kit + all framework adapters bound together (impossible to misconfigure) |
-| `HttpError` | Error class + 40 factory methods + `validation()`, `fromError()`, `getHeaders()`, `toProblemDetails()` |
+| `HttpError` | Error class + a factory method per 4xx/5xx status + `validation()`, `fromError()`, `getHeaders()`, `toProblemDetails()` |
 | `createErrorCatalog()` | Typed domain error factories with stable codes |
 | `isSuccessResponse()` / `isErrorResponse()` | Response type guards |
 | `PROBLEM_CONTENT_TYPE`, `toProblem()`, `isProblemDetails()` | RFC 9457 helpers |
@@ -596,8 +676,8 @@ specification: [`spec/SPEC.md`](spec/SPEC.md) (spec v1.2). Implementations in
 any language can claim conformance by replaying the golden
 [test vectors](spec/vectors/vectors.json) — 82 cases and the registry of statuses,
 covering the envelopes, exposure/sanitization rules, RFC 9457 output, system-error
-mapping, pagination and casing. This TypeScript library is the reference implementation and
-replays the vectors in its own test suite (`tests/conformance.test.ts`).
+mapping, pagination and casing. This TypeScript library is the reference implementation
+and replays the vectors in its own test suite (`tests/conformance.test.ts`).
 Ports (Go, Rust, PHP, Java...) are welcome as separate, idiomatic projects
 validated against the same vectors.
 
@@ -614,11 +694,8 @@ Install it in your project:
 npx skills add matteo-teodori/http-response-kit
 ```
 
-Benchmarked effect: on refactoring/integration tasks, agents *without* the
-skill tend to hallucinate the library API (invented error classes, removed
-v1 statics, hand-rolled problem+json); with the skill they follow the v2
-conventions correctly. In our eval suite the assertion pass rate went from
-15% to 100%.
+It is also inside the npm package, so `npx skills sync` installs the one written for the
+version you have.
 
 Machine-readable response contracts are also available for validation and
 OpenAPI tooling via `http-response-kit/schemas`.

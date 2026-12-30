@@ -37,7 +37,8 @@ export interface HonoLikeContext {
 
 /**
  * Hono `onError` handler producing consistent JSON (or RFC 9457) bodies.
- * An `HTTPException` keeps its status, its message and the headers of its response.
+ * An `HTTPException` keeps its status, its message and, of the headers of its response,
+ * those that belong to an error, such as `WWW-Authenticate`.
  */
 export function honoErrorHandler(options: AdapterOptions = {}) {
     // `any` is Hono's `Response`, which cannot be named without its types.

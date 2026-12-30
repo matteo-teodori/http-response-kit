@@ -27,16 +27,21 @@ objects break the project contract.
 2. **Never build response envelopes by hand.** Success = `api.ok(data)`,
    `api.created(data)`, `api.success({...})`, `api.paginated(...)`. Errors =
    `throw HttpError.*` and let the framework adapter (or a single error
-   middleware) format the response with `api.error(err)` / `api.fromError(err)`.
+   middleware) format the response with `api.error(err)`. The kit shapes the body
+   only: for a success other than 200 set the HTTP status too, e.g.
+   `res.status(201).json(api.created(data))`.
 
 3. **Never leak 5xx internals - and don't fight the sanitizer.** 5xx messages are
    hidden from clients by default (`expose: false`); the full message stays on the
    error instance for logging. Do NOT add `expose: true` to a 5xx unless the
    message is genuinely meant for end users (e.g. a maintenance notice). Do NOT
    copy internal error text into `metadata` (metadata is also hidden on 5xx, but
-   it signals confusion). System/socket errors (ECONNREFUSED, fetch failures...)
-   are mapped to 502/503/504 automatically by `HttpError.fromError` - do not
-   write manual `if (err.code === 'ECONNREFUSED')` branches.
+   it signals confusion). System/socket errors (ECONNREFUSED, TLS and fetch
+   failures, `AbortSignal.timeout()`...) are mapped to 502/503/504 automatically
+   by `HttpError.fromError` - do not write manual
+   `if (err.code === 'ECONNREFUSED')` branches. `fromError(err, 400)` EXPOSES the
+   original text: for an error whose text you do not know, throw your own with
+   `cause: err`.
 
 4. **Domain errors live in a catalog.** When the project needs stable
    machine-readable codes (USER_NOT_FOUND, PLAN_LIMIT_REACHED...), define them
@@ -54,12 +59,14 @@ objects break the project contract.
 
 5. **Validation errors are structured.** Use
    `HttpError.validation([{ field, message, code? }])` (422). Never stuff field
-   errors into a message string - clients rely on the `error.errors` array.
+   errors into a message string - clients rely on the `error.errors` array. Map the
+   issues of a validator to that shape instead of passing them on.
 
 ## Wiring a framework (do this once, at app setup)
 
 Each adapter handles: consistent body, error headers (Retry-After...),
-`x-request-id` echo, RFC 9457 mode.
+`x-request-id` echo, RFC 9457 mode, and a log entry for unexpected errors when there
+is no `onError`.
 
 **Preferred: `createApi()`** — it binds the kit to every adapter, so success and
 error output can never diverge in casing/format (a common bug when the kit is
@@ -74,15 +81,19 @@ export const { kit, express, fastify, koa, hono } = createApi({ /* format, casin
 app.use(express.notFoundHandler());
 app.use(express.errorHandler({ onError: (err, id) => logger.error({ err, requestId: id }) }));
 
-// Fastify (also auto-maps AJV validation errors -> 422 by default; validationStatus: 400 to override)
-fastifyApp.setErrorHandler(fastify.errorHandler());
+// Fastify (schema-validation failures -> 422 with structured issues; validationStatus: 400 to override)
+// Give the same handler to the constructor too: Fastify({ frameworkErrors: onError })
+const onError = fastify.errorHandler();
+fastifyApp.setErrorHandler(onError);
 fastifyApp.setNotFoundHandler(fastify.notFoundHandler());
 
-// Koa - register FIRST
+// Koa - register both FIRST, in this order
 koaApp.use(koa.errorHandler());
+koaApp.use(koa.notFoundHandler());
 
 // Hono
 honoApp.onError(hono.errorHandler());
+honoApp.notFound(hono.notFoundHandler());
 ```
 
 If you import an adapter from its subpath instead, **always pass `{ kit }`**:
@@ -101,6 +112,14 @@ app.get('/x', asyncHandler(async (req, res) => { /* throw HttpError.* freely */ 
 Inside handlers, after wiring: just `throw` (or `next(err)` in Express) - never
 format error responses inline.
 
+**Always throw an `HttpError` to choose a status.** `err.statusCode = 404; throw err`,
+as Fastify's docs show, is answered with a 500: a bare `status`/`statusCode` can be an
+upstream's answer to us. The errors of the framework itself, of its parsers and of
+`http-errors` keep their status. (On Hono use `validator('json', ...)`: a malformed body in
+`c.req.json()` is a 500.) To report an upstream failure:
+`throw new HttpError(502, { cause: err })`, never `createError(502, err)`, and never copy
+the JSON of another service onto an Error.
+
 For automatic `request_id` propagation without threading it through every call,
 wire `requestIdProvider` to the `http-response-kit/context` AsyncLocalStorage
 store (see README).
@@ -117,9 +136,11 @@ export const api = createResponseKit({
 });
 ```
 
-Adapters then emit `application/problem+json` automatically. For one-off problem
-bodies use `api.problem(err, { instance, requestId })` and set the content type
-to `PROBLEM_CONTENT_TYPE`.
+Adapters then emit `application/problem+json` automatically. `metadata` is not part of
+that format: give data for the client as `extensions`, and a type of its own as `type`,
+on the error or in its catalog entry. For one-off problem bodies use
+`api.problem(err, { instance, requestId })` and set the content type to
+`PROBLEM_CONTENT_TYPE`.
 
 ## Response shape (for reading/parsing code)
 
@@ -133,10 +154,12 @@ JSON Schemas / OpenAPI 3.1 components: `import { openApiComponents } from 'http-
 
 | Found in code | Replace with |
 |---|---|
-| `res.status(500).json({ error: err.message })` | `throw`/`next(err)` + adapter, or `api.fromError(err)` |
+| `res.status(500).json({ error: err.message })` | `throw`/`next(err)` + adapter, or `api.error(err)` |
 | `res.json({ success: true, data })` built by hand | `res.json(api.ok(data))` |
 | `expose: true` on a 5xx without a clear user-facing reason | remove it; log the error instead |
 | `catch (e) { throw HttpError.internalServerError(e.message) }` | `throw HttpError.fromError(e)` |
+| `err.statusCode = 404; throw err` | `throw HttpError.notFound(...)` |
+| `HttpError` inside `data` or `metadata` | its `errorCode` or a message: `JSON.stringify(err)` shows the original text |
 | Field errors concatenated into a message string | `HttpError.validation([...])` |
 | `if (err.code === 'ECONNREFUSED') return 502...` | delete - `fromError` already maps system errors |
 | `createResponseKit()` inside a handler | import the shared kit module |
