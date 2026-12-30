@@ -371,6 +371,10 @@ Hooks are resilient: if `messageResolver`, `metadataSanitizer`,
 defaults (a throwing hook never turns a 404 into a 500) and reports via
 `onHookError`.
 
+`responseTransformer` receives a copy of the plain objects and arrays in the
+response. Class instances (dates, ORM entities) are your own objects, not copies:
+return new ones instead of editing them in place.
+
 `kit.configure(partial)` merges further settings into that instance only.
 
 **Note on `casing`:** it converts the *envelope* keys only (top-level members,

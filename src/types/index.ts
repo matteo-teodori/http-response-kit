@@ -145,7 +145,8 @@ export interface KitConfig {
     /**
      * Custom response transformer (applied last). Prefer returning a new object
      * over mutating the argument in place: it is given a clone, so if it throws
-     * the kit safely falls back to the un-transformed response.
+     * the kit safely falls back to the un-transformed response. Class instances in
+     * it (dates, ORM entities) are your own objects, not copies: never edit those.
      */
     responseTransformer?: (response: Record<string, unknown>) => Record<string, unknown>;
     /**

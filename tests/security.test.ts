@@ -40,6 +40,42 @@ describe('Security: expose semantics', () => {
     });
 });
 
+describe('Security: a responseTransformer does not cancel toJSON()', () => {
+    class User {
+        id = 1;
+        passwordHash = '$2b$10$secret';
+        toJSON() { return { id: this.id }; }
+    }
+    const identity = createResponseKit({ includeTimestamp: false, responseTransformer: (r) => r });
+    const wire = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+    it('sends exactly what is sent without the hook', () => {
+        const data = { user: new User(), list: [new User()], raw: Buffer.from('hi'), at: new Date(0) };
+        expect(wire(identity.ok(data))).toEqual(wire(kit.ok(data)));
+        expect(wire(identity.ok(new User())).data).toEqual({ id: 1 });
+        expect(JSON.stringify(identity.error(HttpError.conflict('Taken', { existing: new User() })))).not.toContain('secret');
+    });
+
+    it('still protects the caller from edits in place, circular data included', () => {
+        const node: Record<string, unknown> = { id: 1 };
+        node.self = node;
+        const untangle = createResponseKit({
+            includeTimestamp: false,
+            responseTransformer: (r) => { delete (r.data as Record<string, unknown>).self; return r; },
+        });
+        expect(wire(untangle.ok(node)).data).toEqual({ id: 1 });
+        expect(node.self).toBe(node);
+    });
+
+    it('keeps an own __proto__ key as data', () => {
+        const data = JSON.parse('{"__proto__":{"admin":true},"id":1}');
+        let seen: unknown;
+        createResponseKit({ responseTransformer: (r) => { seen = r.data; return r; } }).ok(data);
+        expect((seen as { admin?: boolean }).admin).toBeUndefined();
+        expect(JSON.stringify(seen)).toBe(JSON.stringify(data));
+    });
+});
+
 describe('Type-level contracts', () => {
     it('response types are discriminated by success', () => {
         expectTypeOf<SuccessResponse['success']>().toEqualTypeOf<true>();

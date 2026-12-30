@@ -173,9 +173,7 @@ describe('Throwing user hooks are contained (M7)', () => {
         expect(res.error.message).toBe('An unexpected error occurred on the server.');
     });
 
-    it('protects nested error/data even when the payload is non-cloneable (structuredClone fallback)', () => {
-        // A function in the response makes structuredClone throw, forcing the deep-clone
-        // fallback — which must still isolate nested mutations (not a shallow copy).
+    it('protects the nested error even when the response holds a function', () => {
         const kit = createResponseKit({
             includeTimestamp: false,
             responseTransformer: (r) => {
@@ -190,7 +188,7 @@ describe('Throwing user hooks are contained (M7)', () => {
         expect(res.error.message).toBe('An unexpected error occurred on the server.');
     });
 
-    it('protects nested success data in the non-cloneable fallback path', () => {
+    it('protects nested success data that holds a function', () => {
         const kit = createResponseKit({
             includeTimestamp: false,
             responseTransformer: (r) => {

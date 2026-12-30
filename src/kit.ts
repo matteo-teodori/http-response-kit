@@ -22,6 +22,7 @@ import type {
 import { HttpError } from './errors/HttpError';
 import { getSuccessDefinition } from './constants/success-definitions';
 import { HttpSuccessCode, HttpRedirectCode } from './constants/status-codes';
+import { clonePlain } from './clone';
 
 /** Convert a snake_case key to camelCase */
 function snakeToCamel(key: string): string {
@@ -31,44 +32,6 @@ function snakeToCamel(key: string): string {
 /** Floor to an integer and clamp to a minimum; non-finite inputs fall back to `min`. */
 function clampInt(value: number, min: number): number {
     return Number.isFinite(value) ? Math.max(min, Math.floor(value)) : min;
-}
-
-/** Deep-clone plain objects/arrays; pass non-plain values (functions, class
- * instances, Dates...) through by reference. Never throws. */
-function deepClonePlain<T>(value: T): T {
-    if (Array.isArray(value)) {
-        return value.map((v) => deepClonePlain(v)) as unknown as T;
-    }
-    if (value !== null && typeof value === 'object') {
-        const proto = Object.getPrototypeOf(value);
-        if (proto === Object.prototype || proto === null) {
-            const out: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries(value)) {
-                out[k] = deepClonePlain(v);
-            }
-            return out as T;
-        }
-    }
-    return value;
-}
-
-/**
- * Deep-clone a response before handing it to a user `responseTransformer`, so a
- * transformer that mutates in place and then throws cannot corrupt or leak the
- * fallback — including the nested `error` object (whose sanitized 5xx message
- * must never be overwritten) and `data`/`metadata`.
- *
- * `structuredClone` handles Dates/Maps/Sets but throws on non-cloneable payloads
- * (functions, class instances, ORM documents — a common `data` shape), so the
- * fallback is a real DEEP clone of the plain envelope structure, not a shallow
- * copy that would leave nested objects shared by reference.
- */
-function cloneForTransform<R extends Record<string, unknown>>(response: R): R {
-    try {
-        return structuredClone(response);
-    } catch {
-        return deepClonePlain(response);
-    }
 }
 
 /** Shallow-convert response keys to camelCase (plus pagination metadata) */
@@ -144,7 +107,7 @@ export class ResponseKit {
             // sanitized 5xx message, or mutate nested `error`/`data`) into the
             // fallback: on throw, `out` is still the pristine pre-transform response.
             try {
-                out = transformer(cloneForTransform(out)) as R;
+                out = transformer(clonePlain(out)) as R;
             } catch (err) {
                 this.reportHookError('responseTransformer', err);
             }
