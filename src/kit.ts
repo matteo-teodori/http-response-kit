@@ -21,6 +21,7 @@ import type {
     ResponseCasing,
 } from './types';
 import { HttpError, isHiddenOnPurpose } from './errors/HttpError';
+import { SystemErrorStatusMap } from './errors/system-errors';
 import { getSuccessDefinition } from './constants/success-definitions';
 import { HttpSuccessCode, HttpRedirectCode } from './constants/status-codes';
 import { clonePlain, shownMembers } from './clone';
@@ -187,6 +188,12 @@ export class ResponseKit {
         return override ?? (error.expose || isLifted);
     }
 
+    /** Whether the code stays on the server: that of a hidden system error, when the kit says so. */
+    private hidesCode(error: HttpError, exposed: boolean): boolean {
+        const isSystemCode = Object.hasOwn(SystemErrorStatusMap, error.errorCode ?? '');
+        return this.config.hideSystemErrorCodes === true && !exposed && isSystemCode;
+    }
+
     /**
      * Resolve the outgoing client-facing message for an error.
      *
@@ -303,7 +310,7 @@ export class ResponseKit {
         }
 
         // Stable application-level error code
-        if (error.errorCode) {
+        if (error.errorCode && !this.hidesCode(error, exposed)) {
             response.error.code = error.errorCode;
         }
 
@@ -408,6 +415,9 @@ export class ResponseKit {
         // That method is the error's own, and in an older copy of the package it sends them.
         if (!exposed && problem.errors === httpError.validationErrors) {
             delete problem.errors;
+        }
+        if (this.hidesCode(httpError, exposed)) {
+            delete problem.code;
         }
         return this.serializable('extensions', problem);
     }

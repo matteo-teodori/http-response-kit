@@ -207,6 +207,13 @@ export interface KitConfig {
      */
     exposeServerErrors?: boolean;
     /**
+     * Keep the syscall code of a hidden system error (`ECONNREFUSED`, `ENOTFOUND`...)
+     * out of the answer, in both formats. To whoever can choose a URL that your server
+     * fetches, that code tells which internal hosts and ports exist. It stays on the
+     * error for the logs. Default: false.
+     */
+    hideSystemErrorCodes?: boolean;
+    /**
      * Fallback source for the correlation id when a `requestId` is not passed
      * explicitly to `success()` / `error()` / `problem()`. Wire it to an
      * `AsyncLocalStorage` store (see `http-response-kit/context`) to propagate

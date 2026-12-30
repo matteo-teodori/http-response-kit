@@ -172,6 +172,10 @@ try {
 }
 ```
 
+The code itself (`error.code: 'ECONNREFUSED'`) is sent. If your server fetches URLs that
+users choose, it tells them which internal hosts and ports exist: set
+`hideSystemErrorCodes: true` and it stays in your logs.
+
 The mapping (`SystemErrorStatusMap`) and the standalone `mapSystemError()` are
 exported if you need custom logic.
 
@@ -393,6 +397,7 @@ createResponseKit({
   casing: 'snake',                        // 'snake' | 'camel' ENVELOPE keys (see note below)
   problemTypeBase: undefined,             // base URI for problem `type`
   exposeServerErrors: false,              // never enable in production
+  hideSystemErrorCodes: false,            // true: ECONNREFUSED & co. stay in the logs
   customMessages: { 404: 'Not here' },    // default messages per status code
   messageResolver: (err) => undefined,    // i18n hook
   metadataSanitizer: (m) => m,            // strip PII/secrets

@@ -114,6 +114,17 @@ describe('System/socket error mapping', () => {
         expect(JSON.stringify(response)).not.toContain('db.internal');
     });
 
+    it('hideSystemErrorCodes keeps the syscall code on the server, in both formats', () => {
+        const discreet = createResponseKit({ includeTimestamp: false, hideSystemErrorCodes: true });
+        const refused = sysError('ECONNREFUSED');
+        expect(kit.problem(refused).code).toBe('ECONNREFUSED'); // 2.x default
+        expect(JSON.stringify([discreet.error(refused), discreet.problem(refused)])).not.toContain('ECONN');
+        expect(HttpError.fromError(refused).errorCode).toBe('ECONNREFUSED'); // for the logs
+        // Only that: neither the codes of the application nor an exposed error are touched.
+        expect(discreet.error(new HttpError(502, { errorCode: 'BILLING_DOWN' })).error.code).toBe('BILLING_DOWN');
+        expect(discreet.error(refused, { expose: true }).error.code).toBe('ECONNREFUSED');
+    });
+
     it('HttpError instances pass through untouched even with a code property', () => {
         const original = HttpError.badRequest('nope');
         expect(HttpError.fromError(original)).toBe(original);
