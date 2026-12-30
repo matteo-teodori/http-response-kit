@@ -1,7 +1,257 @@
 {
-  "spec_version": "1.1",
-  "description": "Conformance vectors for http-response-kit spec v1. An implementation conforms if, given each case config+input, it produces exactly `expected` (deep equality). Timestamps are disabled for determinism.",
+  "spec_version": "1.2",
+  "description": "Conformance vectors for http-response-kit spec v1 (section 11 of SPEC.md describes the format). An implementation conforms if, given each case config+input, it produces exactly `expected` (deep equality), and if an error made from each row of `statuses` gives that row. Timestamps and development mode are off.",
   "generated_from": "http-response-kit (TypeScript reference implementation)",
+  "statuses": [
+    {
+      "status": 400,
+      "type": "bad_request",
+      "title": "Bad Request",
+      "details": "The request cannot be processed due to invalid syntax or missing parameters."
+    },
+    {
+      "status": 401,
+      "type": "unauthorized",
+      "title": "Unauthorized",
+      "details": "Authentication is required and has failed or not yet been provided."
+    },
+    {
+      "status": 402,
+      "type": "payment_required",
+      "title": "Payment Required",
+      "details": "Payment is required to access this resource."
+    },
+    {
+      "status": 403,
+      "type": "forbidden",
+      "title": "Forbidden",
+      "details": "The server understood the request but refuses to authorize it."
+    },
+    {
+      "status": 404,
+      "type": "not_found",
+      "title": "Not Found",
+      "details": "The requested resource could not be found."
+    },
+    {
+      "status": 405,
+      "type": "method_not_allowed",
+      "title": "Method Not Allowed",
+      "details": "The method specified in the request is not allowed for the resource."
+    },
+    {
+      "status": 406,
+      "type": "not_acceptable",
+      "title": "Not Acceptable",
+      "details": "The resource is not available in a format acceptable to the client."
+    },
+    {
+      "status": 407,
+      "type": "proxy_authentication_required",
+      "title": "Proxy Authentication Required",
+      "details": "Authentication with the proxy is required."
+    },
+    {
+      "status": 408,
+      "type": "request_timeout",
+      "title": "Request Timeout",
+      "details": "The server timed out waiting for the request."
+    },
+    {
+      "status": 409,
+      "type": "conflict",
+      "title": "Conflict",
+      "details": "The request conflicts with the current state of the resource."
+    },
+    {
+      "status": 410,
+      "type": "gone",
+      "title": "Gone",
+      "details": "The requested resource is no longer available and will not be available again."
+    },
+    {
+      "status": 411,
+      "type": "length_required",
+      "title": "Length Required",
+      "details": "The request did not specify the length of its content, which is required."
+    },
+    {
+      "status": 412,
+      "type": "precondition_failed",
+      "title": "Precondition Failed",
+      "details": "One or more conditions in the request header fields evaluated to false."
+    },
+    {
+      "status": 413,
+      "type": "payload_too_large",
+      "title": "Payload Too Large",
+      "details": "The request payload is larger than the server is willing to process."
+    },
+    {
+      "status": 414,
+      "type": "uri_too_long",
+      "title": "URI Too Long",
+      "details": "The URI provided was too long for the server to process."
+    },
+    {
+      "status": 415,
+      "type": "unsupported_media_type",
+      "title": "Unsupported Media Type",
+      "details": "The media format of the requested data is not supported by the server."
+    },
+    {
+      "status": 416,
+      "type": "range_not_satisfiable",
+      "title": "Range Not Satisfiable",
+      "details": "The range specified in the request header cannot be fulfilled."
+    },
+    {
+      "status": 417,
+      "type": "expectation_failed",
+      "title": "Expectation Failed",
+      "details": "The server cannot meet the requirements of the Expect request-header field."
+    },
+    {
+      "status": 418,
+      "type": "im_a_teapot",
+      "title": "I'm a Teapot",
+      "details": "The server refuses to brew coffee because it is, permanently, a teapot."
+    },
+    {
+      "status": 421,
+      "type": "misdirected_request",
+      "title": "Misdirected Request",
+      "details": "The request was directed at a server that is not able to produce a response."
+    },
+    {
+      "status": 422,
+      "type": "unprocessable_entity",
+      "title": "Unprocessable Entity",
+      "details": "The request was well-formed but was unable to be followed due to semantic errors."
+    },
+    {
+      "status": 423,
+      "type": "locked",
+      "title": "Locked",
+      "details": "The resource that is being accessed is locked."
+    },
+    {
+      "status": 424,
+      "type": "failed_dependency",
+      "title": "Failed Dependency",
+      "details": "The request failed because it depended on another request that failed."
+    },
+    {
+      "status": 425,
+      "type": "too_early",
+      "title": "Too Early",
+      "details": "The server is unwilling to risk processing a request that might be replayed."
+    },
+    {
+      "status": 426,
+      "type": "upgrade_required",
+      "title": "Upgrade Required",
+      "details": "The client should switch to a different protocol."
+    },
+    {
+      "status": 428,
+      "type": "precondition_required",
+      "title": "Precondition Required",
+      "details": "The origin server requires the request to be conditional."
+    },
+    {
+      "status": 429,
+      "type": "too_many_requests",
+      "title": "Too Many Requests",
+      "details": "The user has sent too many requests in a given amount of time.",
+      "retry_after": 60
+    },
+    {
+      "status": 431,
+      "type": "request_header_fields_too_large",
+      "title": "Request Header Fields Too Large",
+      "details": "The server is unwilling to process the request because its header fields are too large."
+    },
+    {
+      "status": 451,
+      "type": "unavailable_for_legal_reasons",
+      "title": "Unavailable For Legal Reasons",
+      "details": "The resource is unavailable due to legal demands."
+    },
+    {
+      "status": 500,
+      "type": "internal_server_error",
+      "title": "Internal Server Error",
+      "details": "An unexpected error occurred on the server."
+    },
+    {
+      "status": 501,
+      "type": "not_implemented",
+      "title": "Not Implemented",
+      "details": "The server does not support the functionality required to fulfill the request."
+    },
+    {
+      "status": 502,
+      "type": "bad_gateway",
+      "title": "Bad Gateway",
+      "details": "The server received an invalid response from an upstream server."
+    },
+    {
+      "status": 503,
+      "type": "service_unavailable",
+      "title": "Service Unavailable",
+      "details": "The server is currently unable to handle the request due to temporary overloading or maintenance.",
+      "retry_after": 60
+    },
+    {
+      "status": 504,
+      "type": "gateway_timeout",
+      "title": "Gateway Timeout",
+      "details": "The server did not receive a timely response from an upstream server."
+    },
+    {
+      "status": 505,
+      "type": "http_version_not_supported",
+      "title": "HTTP Version Not Supported",
+      "details": "The server does not support the HTTP protocol version used in the request."
+    },
+    {
+      "status": 506,
+      "type": "variant_also_negotiates",
+      "title": "Variant Also Negotiates",
+      "details": "The server has an internal configuration error during content negotiation."
+    },
+    {
+      "status": 507,
+      "type": "insufficient_storage",
+      "title": "Insufficient Storage",
+      "details": "The server is unable to store the representation needed to complete the request."
+    },
+    {
+      "status": 508,
+      "type": "loop_detected",
+      "title": "Loop Detected",
+      "details": "The server detected an infinite loop while processing the request."
+    },
+    {
+      "status": 509,
+      "type": "bandwidth_limit_exceeded",
+      "title": "Bandwidth Limit Exceeded",
+      "details": "The server has exceeded the bandwidth limit."
+    },
+    {
+      "status": 510,
+      "type": "not_extended",
+      "title": "Not Extended",
+      "details": "Further extensions to the request are required for the server to fulfill it."
+    },
+    {
+      "status": 511,
+      "type": "network_authentication_required",
+      "title": "Network Authentication Required",
+      "details": "The client needs to authenticate to gain network access."
+    }
+  ],
   "cases": [
     {
       "name": "error-404-default",
@@ -608,6 +858,1406 @@
             "totalPages": 2,
             "hasNext": true,
             "hasPrev": false
+          }
+        }
+      }
+    },
+    {
+      "name": "error-4xx-metadata",
+      "description": "Metadata is sent when the error is exposable",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 409,
+        "options": {
+          "message": "Duplicate",
+          "metadata": {
+            "field": "email"
+          }
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 409,
+        "error": {
+          "type": "conflict",
+          "title": "Conflict",
+          "message": "Duplicate",
+          "details": "The request conflicts with the current state of the resource."
+        },
+        "metadata": {
+          "field": "email"
+        }
+      }
+    },
+    {
+      "name": "error-4xx-expose-false",
+      "description": "expose: false hides the message and metadata of a 4xx",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 403,
+        "options": {
+          "message": "row 42 belongs to bob",
+          "expose": false,
+          "metadata": {
+            "owner": "bob"
+          }
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 403,
+        "error": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "message": "The server understood the request but refuses to authorize it.",
+          "details": "The server understood the request but refuses to authorize it."
+        }
+      }
+    },
+    {
+      "name": "error-unknown-client-status",
+      "description": "A 4xx outside the registry keeps its status",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 499
+      },
+      "expected": {
+        "success": false,
+        "status_code": 499,
+        "error": {
+          "type": "unknown_client_error",
+          "title": "Unknown Client Error",
+          "message": "An unknown client error occurred.",
+          "details": "An unknown client error occurred."
+        }
+      }
+    },
+    {
+      "name": "error-unknown-server-status",
+      "description": "A 5xx outside the registry keeps its status and is sanitized",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 599,
+        "options": {
+          "message": "secret"
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 599,
+        "error": {
+          "type": "unknown_server_error",
+          "title": "Unknown Server Error",
+          "message": "An unknown server error occurred.",
+          "details": "An unknown server error occurred."
+        }
+      }
+    },
+    {
+      "name": "error-5xx-domain-code",
+      "description": "The application code is for the client, also when the message is not",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 502,
+        "options": {
+          "message": "acme-pay answered 401",
+          "errorCode": "PAYMENT_GATEWAY_DOWN"
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server.",
+          "code": "PAYMENT_GATEWAY_DOWN"
+        }
+      }
+    },
+    {
+      "name": "error-429-default-retry",
+      "description": "429 and 503 carry a retry_after of 60 when none is given",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 429
+      },
+      "expected": {
+        "success": false,
+        "status_code": 429,
+        "error": {
+          "type": "too_many_requests",
+          "title": "Too Many Requests",
+          "message": "The user has sent too many requests in a given amount of time.",
+          "details": "The user has sent too many requests in a given amount of time."
+        },
+        "retry_after": 60
+      }
+    },
+    {
+      "name": "error-retry-after-zero",
+      "description": "Zero seconds is a value, not an absence",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 429,
+        "options": {
+          "retryAfter": 0
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 429,
+        "error": {
+          "type": "too_many_requests",
+          "title": "Too Many Requests",
+          "message": "The user has sent too many requests in a given amount of time.",
+          "details": "The user has sent too many requests in a given amount of time."
+        },
+        "retry_after": 0
+      }
+    },
+    {
+      "name": "error-additional-fields-protected",
+      "description": "Additional fields never replace core members",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 403,
+        "requestId": "req-1",
+        "additionalFields": {
+          "success": true,
+          "status_code": 200,
+          "error": "x",
+          "metadata": "x",
+          "retry_after": 1,
+          "request_id": "forged",
+          "hint": "ok"
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 403,
+        "error": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "message": "The server understood the request but refuses to authorize it.",
+          "details": "The server understood the request but refuses to authorize it."
+        },
+        "request_id": "req-1",
+        "hint": "ok"
+      }
+    },
+    {
+      "name": "error-validation-many-no-code",
+      "description": "Several issues, code optional, never concatenated into the message",
+      "method": "error",
+      "config": {},
+      "input": {
+        "validation": [
+          {
+            "field": "email",
+            "message": "Invalid"
+          },
+          {
+            "field": "items.0.qty",
+            "message": "Too small",
+            "code": "too_small"
+          }
+        ]
+      },
+      "expected": {
+        "success": false,
+        "status_code": 422,
+        "error": {
+          "type": "unprocessable_entity",
+          "title": "Unprocessable Entity",
+          "message": "Validation failed",
+          "details": "The request was well-formed but was unable to be followed due to semantic errors.",
+          "code": "VALIDATION_FAILED",
+          "errors": [
+            {
+              "field": "email",
+              "message": "Invalid"
+            },
+            {
+              "field": "items.0.qty",
+              "message": "Too small",
+              "code": "too_small"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "error-validation-not-exposed",
+      "description": "Issues of a non-exposed error are omitted with its message",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 502,
+        "options": {
+          "message": "upstream sent an invalid payload",
+          "validationErrors": [
+            {
+              "field": "internal_ledger_id",
+              "message": "Expected UUID"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server."
+        }
+      }
+    },
+    {
+      "name": "error-camel",
+      "description": "The error envelope in camelCase",
+      "method": "error",
+      "config": {
+        "casing": "camel"
+      },
+      "input": {
+        "status": 429,
+        "options": {
+          "message": "Slow down",
+          "retryAfter": 5
+        },
+        "requestId": "req-1"
+      },
+      "expected": {
+        "success": false,
+        "statusCode": 429,
+        "error": {
+          "type": "too_many_requests",
+          "title": "Too Many Requests",
+          "message": "Slow down",
+          "details": "The user has sent too many requests in a given amount of time."
+        },
+        "requestId": "req-1",
+        "retryAfter": 5
+      }
+    },
+    {
+      "name": "error-camel-additional-fields-protected",
+      "description": "The protection holds under the name used on the wire",
+      "method": "error",
+      "config": {
+        "casing": "camel"
+      },
+      "input": {
+        "status": 403,
+        "requestId": "req-1",
+        "additionalFields": {
+          "statusCode": 200,
+          "requestId": "forged",
+          "retryAfter": 1,
+          "hint": "ok"
+        }
+      },
+      "expected": {
+        "success": false,
+        "statusCode": 403,
+        "error": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "message": "The server understood the request but refuses to authorize it.",
+          "details": "The server understood the request but refuses to authorize it."
+        },
+        "requestId": "req-1",
+        "hint": "ok"
+      }
+    },
+    {
+      "name": "error-429-no-hint",
+      "description": "retryAfter null: the error says that it has no delay",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 429,
+        "options": {
+          "retryAfter": null
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 429,
+        "error": {
+          "type": "too_many_requests",
+          "title": "Too Many Requests",
+          "message": "The user has sent too many requests in a given amount of time.",
+          "details": "The user has sent too many requests in a given amount of time."
+        }
+      }
+    },
+    {
+      "name": "error-retry-after-fraction",
+      "description": "A fraction of a second is rounded up",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 429,
+        "options": {
+          "retryAfter": 29.5
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 429,
+        "error": {
+          "type": "too_many_requests",
+          "title": "Too Many Requests",
+          "message": "The user has sent too many requests in a given amount of time.",
+          "details": "The user has sent too many requests in a given amount of time."
+        },
+        "retry_after": 30
+      }
+    },
+    {
+      "name": "error-retry-after-date",
+      "description": "A delay given as a date is in the header only, not in the body",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 503,
+        "options": {
+          "retryAfter": "Fri, 01 Jan 2100 00:00:00 GMT"
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 503,
+        "error": {
+          "type": "service_unavailable",
+          "title": "Service Unavailable",
+          "message": "The server is currently unable to handle the request due to temporary overloading or maintenance.",
+          "details": "The server is currently unable to handle the request due to temporary overloading or maintenance."
+        }
+      }
+    },
+    {
+      "name": "error-validation-truncated",
+      "description": "The last issue says how many were left out, and counts towards the limit",
+      "method": "error",
+      "config": {
+        "maxValidationErrors": 3
+      },
+      "input": {
+        "validation": [
+          {
+            "field": "items.0.qty",
+            "message": "Required",
+            "code": "required"
+          },
+          {
+            "field": "items.1.qty",
+            "message": "Required",
+            "code": "required"
+          },
+          {
+            "field": "items.2.qty",
+            "message": "Required",
+            "code": "required"
+          },
+          {
+            "field": "items.3.qty",
+            "message": "Required",
+            "code": "required"
+          },
+          {
+            "field": "items.4.qty",
+            "message": "Required",
+            "code": "required"
+          }
+        ]
+      },
+      "expected": {
+        "success": false,
+        "status_code": 422,
+        "error": {
+          "type": "unprocessable_entity",
+          "title": "Unprocessable Entity",
+          "message": "Validation failed",
+          "details": "The request was well-formed but was unable to be followed due to semantic errors.",
+          "code": "VALIDATION_FAILED",
+          "errors": [
+            {
+              "field": "items.0.qty",
+              "message": "Required",
+              "code": "required"
+            },
+            {
+              "field": "items.1.qty",
+              "message": "Required",
+              "code": "required"
+            },
+            {
+              "field": "(body)",
+              "message": "3 more issues not shown",
+              "code": "issues_truncated"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "error-expose-server-errors",
+      "description": "exposeServerErrors lifts the default of a 5xx",
+      "method": "error",
+      "config": {
+        "exposeServerErrors": true
+      },
+      "input": {
+        "status": 500,
+        "options": {
+          "message": "orders table is gone"
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 500,
+        "error": {
+          "type": "internal_server_error",
+          "title": "Internal Server Error",
+          "message": "orders table is gone",
+          "details": "An unexpected error occurred on the server."
+        }
+      }
+    },
+    {
+      "name": "error-expose-server-errors-explicit-false",
+      "description": "An explicit expose: false wins over exposeServerErrors",
+      "method": "error",
+      "config": {
+        "exposeServerErrors": true
+      },
+      "input": {
+        "status": 500,
+        "options": {
+          "message": "secret",
+          "expose": false
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 500,
+        "error": {
+          "type": "internal_server_error",
+          "title": "Internal Server Error",
+          "message": "An unexpected error occurred on the server.",
+          "details": "An unexpected error occurred on the server."
+        }
+      }
+    },
+    {
+      "name": "error-extensions-in-metadata",
+      "description": "The envelope shows extension members in metadata, and keeps the type of the status",
+      "method": "error",
+      "config": {
+        "problemTypeBase": "https://errors.example.com"
+      },
+      "input": {
+        "status": 403,
+        "options": {
+          "message": "Your balance is 30, but that costs 50.",
+          "type": "out-of-credit",
+          "extensions": {
+            "balance": 30,
+            "currency": "EUR"
+          },
+          "metadata": {
+            "plan": "free",
+            "balance": 31
+          }
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 403,
+        "error": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "message": "Your balance is 30, but that costs 50.",
+          "details": "The server understood the request but refuses to authorize it."
+        },
+        "metadata": {
+          "balance": 31,
+          "currency": "EUR",
+          "plan": "free"
+        }
+      }
+    },
+    {
+      "name": "error-extensions-not-exposed",
+      "description": "The envelope does not show the extension members of a hidden error",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 502,
+        "options": {
+          "extensions": {
+            "shard": "secret"
+          }
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server."
+        }
+      }
+    },
+    {
+      "name": "fromerror-unknown-sanitized",
+      "description": "An unrecognized error becomes a sanitized 500",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "password authentication failed for user app"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 500,
+        "error": {
+          "type": "internal_server_error",
+          "title": "Internal Server Error",
+          "message": "An unexpected error occurred on the server.",
+          "details": "An unexpected error occurred on the server."
+        }
+      }
+    },
+    {
+      "name": "system-eai-again",
+      "description": "Temporary conditions map to 503",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "getaddrinfo EAI_AGAIN db",
+        "systemCode": "EAI_AGAIN"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 503,
+        "error": {
+          "type": "service_unavailable",
+          "title": "Service Unavailable",
+          "message": "The server is currently unable to handle the request due to temporary overloading or maintenance.",
+          "details": "The server is currently unable to handle the request due to temporary overloading or maintenance.",
+          "code": "EAI_AGAIN"
+        },
+        "retry_after": 60
+      }
+    },
+    {
+      "name": "system-tls-expired",
+      "description": "Upstream certificate failures map to 502",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "fetch failed",
+        "causeMessage": "certificate has expired",
+        "causeSystemCode": "CERT_HAS_EXPIRED"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server.",
+          "code": "CERT_HAS_EXPIRED"
+        }
+      }
+    },
+    {
+      "name": "system-expose-server-errors",
+      "description": "A system error stays hidden under exposeServerErrors",
+      "method": "fromError",
+      "config": {
+        "exposeServerErrors": true
+      },
+      "input": {
+        "errorMessage": "connect ECONNREFUSED 10.0.0.5:5432",
+        "systemCode": "ECONNREFUSED"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server.",
+          "code": "ECONNREFUSED"
+        }
+      }
+    },
+    {
+      "name": "system-tls-handshake",
+      "description": "A failed TLS handshake is reported as EPROTO",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "fetch failed",
+        "causeMessage": "wrong version number",
+        "causeSystemCode": "ERR_SSL_WRONG_VERSION_NUMBER"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server.",
+          "code": "EPROTO"
+        }
+      }
+    },
+    {
+      "name": "system-malformed-answer",
+      "description": "An answer that is not HTTP is reported as EPROTO",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "Parse Error: Expected HTTP/",
+        "systemCode": "HPE_INVALID_CONSTANT"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server.",
+          "code": "EPROTO"
+        }
+      }
+    },
+    {
+      "name": "system-cancelled-by-timeout",
+      "description": "The timeout of a cancelled call is reported as ETIMEDOUT",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "The operation was aborted due to timeout",
+        "timeout": true
+      },
+      "expected": {
+        "success": false,
+        "status_code": 504,
+        "error": {
+          "type": "gateway_timeout",
+          "title": "Gateway Timeout",
+          "message": "The server did not receive a timely response from an upstream server.",
+          "details": "The server did not receive a timely response from an upstream server.",
+          "code": "ETIMEDOUT"
+        }
+      }
+    },
+    {
+      "name": "system-fourth-cause",
+      "description": "Codes are found at least four causes down",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "order not saved",
+        "causeMessage": "connect ECONNREFUSED 10.0.0.5:80",
+        "causeSystemCode": "ECONNREFUSED",
+        "causeDepth": 4
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server.",
+          "code": "ECONNREFUSED"
+        }
+      }
+    },
+    {
+      "name": "system-code-with-declared-status",
+      "description": "A status declared for the client wins over the code",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "request aborted",
+        "systemCode": "ECONNABORTED",
+        "declaredStatus": 400
+      },
+      "expected": {
+        "success": false,
+        "status_code": 400,
+        "error": {
+          "type": "bad_request",
+          "title": "Bad Request",
+          "message": "request aborted",
+          "details": "The request cannot be processed due to invalid syntax or missing parameters."
+        }
+      }
+    },
+    {
+      "name": "system-code-omitted",
+      "description": "hideSystemErrorCodes omits the code of a hidden system error",
+      "method": "fromError",
+      "config": {
+        "hideSystemErrorCodes": true
+      },
+      "input": {
+        "errorMessage": "connect ECONNREFUSED 10.0.0.5:5432",
+        "systemCode": "ECONNREFUSED"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server."
+        }
+      }
+    },
+    {
+      "name": "problem-typebase-trailing-slash",
+      "description": "One trailing slash of the base is ignored",
+      "method": "problem",
+      "config": {
+        "problemTypeBase": "https://errors.example.com/"
+      },
+      "input": {
+        "status": 409
+      },
+      "expected": {
+        "type": "https://errors.example.com/conflict",
+        "title": "Conflict",
+        "status": 409,
+        "detail": "The request conflicts with the current state of the resource."
+      }
+    },
+    {
+      "name": "problem-extensions",
+      "description": "Extension members are added, reserved members are not replaced",
+      "method": "problem",
+      "config": {},
+      "input": {
+        "status": 402,
+        "options": {
+          "message": "Out of credit"
+        },
+        "problemOptions": {
+          "extensions": {
+            "balance": 30,
+            "status": 200,
+            "detail": "forged"
+          }
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Payment Required",
+        "status": 402,
+        "detail": "Out of credit",
+        "balance": 30
+      }
+    },
+    {
+      "name": "problem-no-metadata-no-retry",
+      "description": "metadata and retry_after are not problem members (Retry-After is a header)",
+      "method": "problem",
+      "config": {},
+      "input": {
+        "status": 429,
+        "options": {
+          "message": "Slow down",
+          "retryAfter": 5,
+          "metadata": {
+            "plan": "free"
+          }
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Too Many Requests",
+        "status": 429,
+        "detail": "Slow down"
+      }
+    },
+    {
+      "name": "problem-camel-kit",
+      "description": "Problem Details members are never re-cased",
+      "method": "problem",
+      "config": {
+        "casing": "camel"
+      },
+      "input": {
+        "status": 404,
+        "problemOptions": {
+          "requestId": "req-1"
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Not Found",
+        "status": 404,
+        "detail": "The requested resource could not be found.",
+        "request_id": "req-1"
+      }
+    },
+    {
+      "name": "problem-validation-not-exposed",
+      "description": "Validation issues of a hidden error are omitted here too",
+      "method": "problem",
+      "config": {},
+      "input": {
+        "status": 502,
+        "options": {
+          "message": "upstream sent an invalid payload",
+          "validationErrors": [
+            {
+              "field": "internal_ledger_id",
+              "message": "Expected UUID"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Bad Gateway",
+        "status": 502,
+        "detail": "The server received an invalid response from an upstream server."
+      }
+    },
+    {
+      "name": "problem-validation-truncated",
+      "description": "The same limit in Problem Details",
+      "method": "problem",
+      "config": {
+        "maxValidationErrors": 3
+      },
+      "input": {
+        "validation": [
+          {
+            "field": "items.0.qty",
+            "message": "Required",
+            "code": "required"
+          },
+          {
+            "field": "items.1.qty",
+            "message": "Required",
+            "code": "required"
+          },
+          {
+            "field": "items.2.qty",
+            "message": "Required",
+            "code": "required"
+          },
+          {
+            "field": "items.3.qty",
+            "message": "Required",
+            "code": "required"
+          },
+          {
+            "field": "items.4.qty",
+            "message": "Required",
+            "code": "required"
+          }
+        ]
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Unprocessable Entity",
+        "status": 422,
+        "detail": "Validation failed",
+        "code": "VALIDATION_FAILED",
+        "errors": [
+          {
+            "field": "items.0.qty",
+            "message": "Required",
+            "code": "required"
+          },
+          {
+            "field": "items.1.qty",
+            "message": "Required",
+            "code": "required"
+          },
+          {
+            "field": "(body)",
+            "message": "3 more issues not shown",
+            "code": "issues_truncated"
+          }
+        ]
+      }
+    },
+    {
+      "name": "problem-expose-server-errors",
+      "description": "exposeServerErrors means the same in Problem Details",
+      "method": "problem",
+      "config": {
+        "exposeServerErrors": true
+      },
+      "input": {
+        "status": 500,
+        "options": {
+          "message": "orders table is gone"
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Internal Server Error",
+        "status": 500,
+        "detail": "orders table is gone"
+      }
+    },
+    {
+      "name": "problem-expose-server-errors-explicit-false",
+      "description": "An explicit expose: false wins in Problem Details too",
+      "method": "problem",
+      "config": {
+        "exposeServerErrors": true
+      },
+      "input": {
+        "status": 500,
+        "options": {
+          "message": "secret",
+          "expose": false
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Internal Server Error",
+        "status": 500,
+        "detail": "An unexpected error occurred on the server."
+      }
+    },
+    {
+      "name": "problem-system-expose-server-errors",
+      "description": "A system error stays hidden in Problem Details too",
+      "method": "problem",
+      "config": {
+        "exposeServerErrors": true
+      },
+      "input": {
+        "errorMessage": "connect ECONNREFUSED 10.0.0.5:5432",
+        "systemCode": "ECONNREFUSED"
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Bad Gateway",
+        "status": 502,
+        "detail": "The server received an invalid response from an upstream server.",
+        "code": "ECONNREFUSED"
+      }
+    },
+    {
+      "name": "problem-type-name",
+      "description": "A type given as a name is joined to the base; extension members of the error",
+      "method": "problem",
+      "config": {
+        "problemTypeBase": "https://errors.example.com"
+      },
+      "input": {
+        "status": 403,
+        "options": {
+          "message": "Your balance is 30, but that costs 50.",
+          "type": "out-of-credit",
+          "extensions": {
+            "balance": 30
+          }
+        }
+      },
+      "expected": {
+        "type": "https://errors.example.com/out-of-credit",
+        "title": "Forbidden",
+        "status": 403,
+        "detail": "Your balance is 30, but that costs 50.",
+        "balance": 30
+      }
+    },
+    {
+      "name": "problem-type-name-without-base",
+      "description": "A name identifies nothing without a base",
+      "method": "problem",
+      "config": {},
+      "input": {
+        "status": 403,
+        "options": {
+          "message": "Your balance is 30, but that costs 50.",
+          "type": "out-of-credit",
+          "extensions": {
+            "balance": 30
+          }
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Forbidden",
+        "status": 403,
+        "detail": "Your balance is 30, but that costs 50.",
+        "balance": 30
+      }
+    },
+    {
+      "name": "problem-type-uri",
+      "description": "A type given as a URI is sent as it is",
+      "method": "problem",
+      "config": {
+        "problemTypeBase": "https://errors.example.com"
+      },
+      "input": {
+        "status": 403,
+        "options": {
+          "type": "urn:problem:out-of-credit"
+        }
+      },
+      "expected": {
+        "type": "urn:problem:out-of-credit",
+        "title": "Forbidden",
+        "status": 403,
+        "detail": "The server understood the request but refuses to authorize it."
+      }
+    },
+    {
+      "name": "problem-extensions-not-exposed",
+      "description": "Extension members of a hidden error are omitted, those of the response are not",
+      "method": "problem",
+      "config": {},
+      "input": {
+        "status": 502,
+        "options": {
+          "extensions": {
+            "shard": "secret"
+          }
+        },
+        "problemOptions": {
+          "extensions": {
+            "incident": "inc-7"
+          }
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Bad Gateway",
+        "status": 502,
+        "detail": "The server received an invalid response from an upstream server.",
+        "incident": "inc-7"
+      }
+    },
+    {
+      "name": "problem-system-code-omitted",
+      "description": "hideSystemErrorCodes in Problem Details",
+      "method": "problem",
+      "config": {
+        "hideSystemErrorCodes": true
+      },
+      "input": {
+        "errorMessage": "connect ECONNREFUSED 10.0.0.5:5432",
+        "systemCode": "ECONNREFUSED"
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Bad Gateway",
+        "status": 502,
+        "detail": "The server received an invalid response from an upstream server."
+      }
+    },
+    {
+      "name": "success-205-no-data",
+      "description": "205 omits data",
+      "method": "success",
+      "config": {},
+      "input": {
+        "statusCode": 205,
+        "data": 1
+      },
+      "expected": {
+        "success": true,
+        "status_code": 205
+      }
+    },
+    {
+      "name": "success-304-no-data",
+      "description": "304 omits data",
+      "method": "success",
+      "config": {},
+      "input": {
+        "statusCode": 304,
+        "data": 1
+      },
+      "expected": {
+        "success": true,
+        "status_code": 304
+      }
+    },
+    {
+      "name": "success-falsy-data",
+      "description": "false, 0 and \"\" are data",
+      "method": "success",
+      "config": {},
+      "input": {
+        "data": false
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": false
+      }
+    },
+    {
+      "name": "success-null-data",
+      "description": "null data is absent data",
+      "method": "success",
+      "config": {},
+      "input": {
+        "data": null
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200
+      }
+    },
+    {
+      "name": "success-metadata",
+      "description": "Custom metadata is passed through",
+      "method": "success",
+      "config": {},
+      "input": {
+        "data": 1,
+        "metadata": {
+          "cache_hit": true
+        }
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": 1,
+        "metadata": {
+          "cache_hit": true
+        }
+      }
+    },
+    {
+      "name": "paginated-last-page",
+      "description": "has_next is false on the last page",
+      "method": "paginated",
+      "config": {},
+      "input": {
+        "data": [],
+        "page": 4,
+        "limit": 3,
+        "total": 10
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": [],
+        "metadata": {
+          "pagination": {
+            "page": 4,
+            "limit": 3,
+            "total": 10,
+            "total_pages": 4,
+            "has_next": false,
+            "has_prev": true
+          }
+        }
+      }
+    },
+    {
+      "name": "paginated-floored",
+      "description": "Non-integers are floored",
+      "method": "paginated",
+      "config": {},
+      "input": {
+        "data": [],
+        "page": 1.9,
+        "limit": 3.9,
+        "total": 10.9
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": [],
+        "metadata": {
+          "pagination": {
+            "page": 1,
+            "limit": 3,
+            "total": 10,
+            "total_pages": 4,
+            "has_next": true,
+            "has_prev": false
+          }
+        }
+      }
+    },
+    {
+      "name": "paginated-cursor-both",
+      "description": "Both cursors and a total",
+      "method": "paginatedCursor",
+      "config": {},
+      "input": {
+        "data": [],
+        "nextCursor": "n",
+        "prevCursor": "p",
+        "limit": 2,
+        "total": 9
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": [],
+        "metadata": {
+          "pagination": {
+            "has_next": true,
+            "has_prev": true,
+            "next_cursor": "n",
+            "prev_cursor": "p",
+            "limit": 2,
+            "total": 9
+          }
+        }
+      }
+    },
+    {
+      "name": "paginated-cursor-normalized",
+      "description": "Cursor numbers are normalized like offset ones",
+      "method": "paginatedCursor",
+      "config": {},
+      "input": {
+        "data": [],
+        "limit": -5,
+        "total": -1
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": [],
+        "metadata": {
+          "pagination": {
+            "has_next": false,
+            "has_prev": false,
+            "limit": 1,
+            "total": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "paginated-cursor-camel",
+      "description": "Cursor pagination in camelCase",
+      "method": "paginatedCursor",
+      "config": {
+        "casing": "camel"
+      },
+      "input": {
+        "data": [],
+        "nextCursor": "n"
+      },
+      "expected": {
+        "success": true,
+        "statusCode": 200,
+        "data": [],
+        "metadata": {
+          "pagination": {
+            "hasNext": true,
+            "hasPrev": false,
+            "nextCursor": "n"
+          }
+        }
+      }
+    },
+    {
+      "name": "paginated-numeric-strings",
+      "description": "Numeric strings, as databases return counts, keep their value",
+      "method": "paginated",
+      "config": {},
+      "input": {
+        "data": [],
+        "page": "3",
+        "limit": "20",
+        "total": "105"
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": [],
+        "metadata": {
+          "pagination": {
+            "page": 3,
+            "limit": 20,
+            "total": 105,
+            "total_pages": 6,
+            "has_next": true,
+            "has_prev": true
+          }
+        }
+      }
+    },
+    {
+      "name": "paginated-cursor-empty-next",
+      "description": "An empty next cursor means that there is no next page",
+      "method": "paginatedCursor",
+      "config": {},
+      "input": {
+        "data": [],
+        "nextCursor": "",
+        "prevCursor": ""
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": [],
+        "metadata": {
+          "pagination": {
+            "next_cursor": "",
+            "prev_cursor": "",
+            "has_next": false,
+            "has_prev": true
+          }
+        }
+      }
+    },
+    {
+      "name": "paginated-cursor-null",
+      "description": "A null cursor means that there is no such page",
+      "method": "paginatedCursor",
+      "config": {},
+      "input": {
+        "data": [],
+        "nextCursor": null
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": [],
+        "metadata": {
+          "pagination": {
+            "next_cursor": null,
+            "has_next": false,
+            "has_prev": false
           }
         }
       }

@@ -6,8 +6,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createResponseKit, HttpError, createErrorCatalog } from '../src';
-import type { KitConfig, ValidationIssue } from '../src';
+import { createResponseKit, HttpError, HttpErrorDefinitions, createErrorCatalog } from '../src';
+import type { CursorPaginationInput, KitConfig, PaginationInput, ValidationIssue } from '../src';
 
 interface VectorCase {
     name: string;
@@ -18,9 +18,18 @@ interface VectorCase {
     expected: unknown;
 }
 
+/** One row of the normative registry (SPEC section 3) */
+interface StatusRow {
+    status: number;
+    type: string;
+    title: string;
+    details: string;
+    retry_after?: number;
+}
+
 const vectors = JSON.parse(
     readFileSync(join(__dirname, '..', 'spec', 'vectors', 'vectors.json'), 'utf8')
-) as { spec_version: string; cases: VectorCase[] };
+) as { spec_version: string; statuses: StatusRow[]; cases: VectorCase[] };
 
 function buildError(input: Record<string, any>): HttpError {
     if (input.validation) {
@@ -31,15 +40,19 @@ function buildError(input: Record<string, any>): HttpError {
         const key = Object.keys(input.catalog)[0] as string;
         return catalog[key]!();
     }
-    return new HttpError(input.status, input.options ?? {});
+    const { retryAfter, ...options } = input.options ?? {};
+    return new HttpError(input.status, { ...options, retryAfter: typeof retryAfter === 'string' ? new Date(retryAfter) : retryAfter });
 }
 
 function buildUnknown(input: Record<string, any>): unknown {
+    if (input.timeout) return new DOMException(input.errorMessage, 'TimeoutError'); // as AbortSignal.timeout() does
     const err = new Error(input.errorMessage) as Error & { code?: string; cause?: unknown };
     if (input.systemCode) err.code = input.systemCode;
+    if (input.declaredStatus) Object.assign(err, { expose: input.declaredStatus < 500, status: input.declaredStatus });
     if (input.causeMessage) {
-        const cause = new Error(input.causeMessage) as Error & { code?: string };
+        let cause = new Error(input.causeMessage) as Error & { code?: string };
         if (input.causeSystemCode) cause.code = input.causeSystemCode;
+        for (let depth = 1; depth < (input.causeDepth ?? 1); depth++) cause = new Error('wrapped again', { cause });
         err.cause = cause;
     }
     return err;
@@ -48,12 +61,15 @@ function buildUnknown(input: Record<string, any>): unknown {
 describe(`spec v${vectors.spec_version} conformance (${vectors.cases.length} vectors)`, () => {
     for (const c of vectors.cases) {
         it(`${c.name} - ${c.description}`, () => {
-            const kit = createResponseKit({ includeTimestamp: false, ...c.config });
+            const kit = createResponseKit({ includeTimestamp: false, isDevelopment: false, ...c.config });
             let actual: unknown;
 
             switch (c.method) {
                 case 'error':
-                    actual = kit.error(buildError(c.input), c.input.requestId ? { requestId: c.input.requestId } : {});
+                    actual = kit.error(buildError(c.input), {
+                        requestId: c.input.requestId,
+                        additionalFields: c.input.additionalFields,
+                    });
                     break;
                 case 'fromError':
                     actual = kit.fromError(buildUnknown(c.input));
@@ -65,19 +81,28 @@ describe(`spec v${vectors.spec_version} conformance (${vectors.cases.length} vec
                     );
                     break;
                 case 'success':
-                    actual = c.input.message !== undefined && c.input.statusCode === undefined
-                        ? kit.ok(c.input.data, c.input.message)
-                        : kit.success({ data: c.input.data, statusCode: c.input.statusCode, requestId: c.input.requestId });
+                    actual = kit.success(c.input);
                     break;
                 case 'paginated':
-                    actual = kit.paginated(c.input.data, { page: c.input.page, limit: c.input.limit, total: c.input.total });
+                    actual = kit.paginated(c.input.data, c.input as PaginationInput);
                     break;
                 case 'paginatedCursor':
-                    actual = kit.paginatedCursor(c.input.data, { nextCursor: c.input.nextCursor, limit: c.input.limit });
+                    actual = kit.paginatedCursor(c.input.data, c.input as CursorPaginationInput);
                     break;
             }
 
-            expect(actual).toEqual(c.expected);
+            // The JSON that a client receives, strictly: `toEqual` would let an `undefined` member pass.
+            expect(JSON.parse(JSON.stringify(actual))).toStrictEqual(c.expected);
         });
     }
+
+    it('the registry of statuses is the one implemented', () => {
+        const kit = createResponseKit({ includeTimestamp: false, isDevelopment: false });
+        expect(vectors.statuses.map((row) => row.status)).toEqual(Object.keys(HttpErrorDefinitions).map(Number));
+        for (const { status, type, title, details, retry_after } of vectors.statuses) {
+            const body = kit.error(new HttpError(status));
+            expect(body.error).toEqual({ type, title, details, message: details });
+            expect(body.retry_after).toBe(retry_after);
+        }
+    });
 });

@@ -1,6 +1,7 @@
 # http-response-kit Specification
 
-**Spec version: 1.1** (independent from any implementation's package version)
+**Spec version: 1.2** (independent from any implementation's package version).
+What each version changed is in [section 13](#13-history).
 
 This document defines the language-agnostic contract implemented by
 http-response-kit. Any implementation, in any language, that produces the
@@ -62,29 +63,43 @@ metadata, and key casing. It does not prescribe language API shape
 ```
 
 - `error.type` MUST be the lowercase snake_case identifier of the HTTP status
-  (e.g. `not_found`, `internal_server_error`); `error.title` the canonical
-  reason phrase. The full registry of `type`/`title`/`details` per status is
-  normative and defined by the reference definitions tables.
+  (e.g. `not_found`, `internal_server_error`); `error.title` its reason phrase.
+  The registry of `type`/`title`/`details` per status is normative: it is the
+  `statuses` array of [`vectors/vectors.json`](vectors/vectors.json). (413 and 422
+  keep the phrases that preceded RFC 9110.) Any other 4xx or 5xx MUST keep its
+  number, with `unknown_client_error`, `Unknown Client Error` and `An unknown client
+  error occurred.`, or the same three with "server".
 - `error.code` (optional) is a stable, application-defined machine-readable
   code. Implementations MUST NOT place it anywhere else (e.g. metadata).
-- `retry_after` (seconds) MUST be present when the error carries retry
-  semantics, and implementations SHOULD also emit the `Retry-After` HTTP header.
+- `retry_after` (integer seconds, ≥ 0; a fraction is rounded up) MUST be present when
+  the error carries a delay in seconds, and implementations SHOULD also emit the
+  `Retry-After` HTTP header. An error of a status with a `retry_after` in the
+  registry (429 and 503) carries that delay unless it says otherwise, "no hint"
+  included. A delay given as an absolute date MUST be sent in the header only.
 - Core members (`success`, `status_code`, `error`, `timestamp`, `metadata`,
   `retry_after`, `request_id`) MUST be protected from override by
-  user-supplied additional fields.
+  user-supplied additional fields, under the name that they have in the output
+  (`statusCode`, ... when section 10 applies).
 
 ## 4. Exposure and sanitization (security)
 
 Every error has an `expose` property: default `true` for 4xx, `false` for 5xx.
 
 - When `expose` is false, the outgoing `error.message` MUST be replaced by the
-  generic status description (or a configured per-status custom message) and
-  `metadata` MUST be omitted. The original message MUST remain available to
-  the server for logging.
-- Stack traces and cause chains MUST only be serialized in development mode,
-  in dedicated members (`error.stack`, `error.causes`).
+  generic status description (or a configured per-status custom message), and
+  `metadata`, validation issues (section 6) and the extension members of the error
+  (section 7) MUST be omitted. The original message MUST remain available to the
+  server for logging.
+- `error.code` is written for the client: it MUST be sent whatever `expose` says. The
+  one exception is in section 8.
+- Stack traces and cause chains MUST only be serialized in development mode or when
+  the caller asks for them on one response, in dedicated members (`error.stack`,
+  `error.causes`; `stack`, `causes` in RFC 9457 output). They contain the original
+  message.
 - Wrapping an unknown error into a 5xx MUST default to `expose: false`.
-- `expose: true` on a 5xx MUST be an explicit opt-in.
+- `expose: true` on a 5xx MUST be an explicit opt-in. A configuration MAY opt in for
+  every 5xx. It then MUST apply to both output formats, and MUST NOT expose an error
+  that was explicitly created with `expose: false`, nor a system error (section 8).
 
 ## 5. Custom default messages
 
@@ -98,18 +113,32 @@ explicit message on an exposable error always wins. A message-resolver hook
 
 Structured validation issues use the shape
 `{ "field": string, "message": string, "code"?: string }` serialized as
-`error.errors` (and top-level `errors` in RFC 9457 output). Default status 422.
+`error.errors` (and top-level `errors` in RFC 9457 output). Default status 422,
+`error.code` `VALIDATION_FAILED`, message `Validation failed`.
 Implementations MUST NOT concatenate field errors into a message string.
+
+Implementations SHOULD send a bounded number of issues. When some are left out, the
+last issue sent MUST say how many: its `field` is `(body)`, its `message` `<n> more
+issues not shown`, its `code` `issues_truncated`. It counts towards the bound.
 
 ## 7. RFC 9457 Problem Details output
 
 Implementations MUST be able to emit RFC 9457 bodies with
 `Content-Type: application/problem+json`:
 
-- `type`: `about:blank`, or `<configured base URI>/<error.type>`;
+- `type`: the type given to the error when that is a URI; otherwise
+  `<configured base URI>/<name>`, where the name is the one given to the error or
+  its `error.type`, and a slash that ends the base is not doubled; without a base URI,
+  `about:blank`;
 - `title`, `status`: as in section 3; `detail`: the exposure-checked message;
-- extensions: `code`, `errors`, `request_id`, plus arbitrary members that
-  MUST NOT override reserved ones.
+- extensions: `code`, `errors`, `request_id`, plus arbitrary members, of the error
+  or of the single response, that MUST NOT override reserved ones;
+- `metadata`, `timestamp` and `retry_after` are not part of this output: the delay
+  travels in the `Retry-After` header. Section 10 (casing) does not apply to it.
+
+A type given to an error MUST NOT change `error.type` in the standard envelope. There
+the extension members of the error are part of `metadata`; on a conflict `metadata`
+wins.
 
 ## 8. System / socket error mapping
 
@@ -118,12 +147,24 @@ the code preserved as `error.code` and exposure forced to false:
 
 | Codes | Status |
 |---|---|
-| ECONNREFUSED, ECONNRESET, ECONNABORTED, EPIPE, EHOSTUNREACH, ENETUNREACH, ENETDOWN, ENOTFOUND, EPROTO, TLS cert errors, UND_ERR_SOCKET/DESTROYED/CLOSED | 502 |
-| ETIMEDOUT, ESOCKETTIMEDOUT, UND_ERR_CONNECT/HEADERS/BODY_TIMEOUT | 504 |
-| EAI_AGAIN, EMFILE, ENFILE, ENOBUFS | 503 |
+| ECONNREFUSED, ECONNRESET, ECONNABORTED, EPIPE, EHOSTUNREACH, EHOSTDOWN, ENETUNREACH, ENETDOWN, ENOTFOUND, EPROTO | 502 |
+| UND_ERR_SOCKET, _DESTROYED, _CLOSED, _HEADERS_OVERFLOW, _RES_CONTENT_LENGTH_MISMATCH, _RES_EXCEEDED_MAX_SIZE, _PRX_CONN, _PRX_TLS; ERR_HTTP2_STREAM_ERROR, ERR_HTTP2_SESSION_ERROR | 502 |
+| Certificates: ERR_TLS_CERT_ALTNAME_INVALID, HOSTNAME_MISMATCH, CERT_HAS_EXPIRED, CERT_NOT_YET_VALID, CERT_REVOKED, CERT_SIGNATURE_FAILURE, CERT_UNTRUSTED, DEPTH_ZERO_SELF_SIGNED_CERT, SELF_SIGNED_CERT_IN_CHAIN, UNABLE_TO_GET_ISSUER_CERT, UNABLE_TO_GET_ISSUER_CERT_LOCALLY, UNABLE_TO_VERIFY_LEAF_SIGNATURE | 502 |
+| ETIMEDOUT, ESOCKETTIMEDOUT, ERR_SOCKET_CONNECTION_TIMEOUT, ERR_TLS_HANDSHAKE_TIMEOUT, UND_ERR_CONNECT_TIMEOUT, UND_ERR_HEADERS_TIMEOUT, UND_ERR_BODY_TIMEOUT | 504 |
+| EAI_AGAIN, EMFILE, ENFILE, ENOBUFS, EADDRNOTAVAIL | 503 |
 
-The lookup MUST traverse nested error causes (bounded depth) so wrapped
-failures (e.g. `fetch failed`) are recognized.
+A failure that carries none of these codes MUST be reported with the one that says the
+same: ETIMEDOUT for the timeout of a cancelled call (`AbortSignal.timeout()`), EPROTO
+for a TLS handshake (`ERR_SSL_*`) or an HTTP answer (`HPE_*`) that is not valid.
+
+An error that declares an HTTP status for the client MUST keep it, whatever its code: a
+request aborted by our own client is a 400 even when it carries ECONNABORTED.
+
+The lookup MUST traverse nested error causes (the error and at least four levels of
+`cause`, with a bound) so wrapped failures (e.g. `fetch failed`) are recognized.
+
+The code tells which internal hosts and ports exist. An implementation MAY offer a
+setting that omits the code of a system error that is not exposed, in both formats.
 
 ## 9. Pagination
 
@@ -131,27 +172,87 @@ Offset: `metadata.pagination = { page, limit, total, total_pages, has_next, has_
 Inputs MUST be normalized uniformly before serialization so a hostile or
 malformed value can never reach the client contract: `page` clamped to an
 integer ≥ 1, `limit` to an integer ≥ 1 (avoids division by zero), `total` to an
-integer ≥ 0; non-integer values are floored. *(Since spec v1.1; v1.0 mandated
-clamping only for `limit`.)*
+integer ≥ 0; non-integer values are floored. A number in another form that the
+language offers, such as a numeric string from a database, MUST keep its value.
 Cursor: `metadata.pagination = { next_cursor?, prev_cursor?, limit?, total?, has_next, has_prev }`
-where `has_next`/`has_prev` reflect cursor presence.
+where `has_next`/`has_prev` reflect cursor presence, and `limit`/`total` MUST be
+normalized like the offset ones. An absent or null cursor means that there is no such
+page. So does an empty next cursor, the end-of-collection signal of protobuf APIs; an
+empty previous cursor asks for the first page and is present. A cursor given as null or
+empty is sent as it is; an absent one is omitted.
 
 ## 10. Key casing
 
 Default output casing is snake_case. Implementations MAY offer camelCase
 output; when enabled it MUST apply to top-level members and pagination keys
-consistently.
+of the envelopes consistently.
 
 ## 11. Conformance
 
 An implementation conforms to spec v1 if, for every case in
 [`vectors/vectors.json`](vectors/vectors.json), given the case `config` and
-`input` it produces exactly the `expected` object (deep equality; member
-order irrelevant). Vectors disable timestamps for determinism; timestamp
-behavior is covered by section 2 prose. The reference implementation
+`input` it produces exactly the `expected` JSON (deep equality; member
+order irrelevant), and if an error made from each row of `statuses`, with no
+options, gives that row. Vectors run with timestamps and development mode off;
+timestamp behavior is covered by section 2 prose. The reference implementation
 (TypeScript) replays these vectors in its own test suite.
+
+`method` names the operation. `config` may hold `casing`, `customMessages`,
+`problemTypeBase`, `exposeServerErrors`, `hideSystemErrorCodes` and
+`maxValidationErrors`. `input` says what to build:
+
+| Method | Input |
+|---|---|
+| `error`, `problem` | An error, from `status` and `options` (`message`, `expose`, `errorCode`, `retryAfter`, where null is "no hint" and a string is an HTTP-date, `metadata`, `validationErrors`, `type`, `extensions`), or from `validation` (a list of issues), or from `catalog` (its only entry). With it `requestId` and `additionalFields` for `error`, or `problemOptions` (`instance`, `requestId`, `extensions`) for `problem`. |
+| `fromError`, `problem` | A native error with the message `errorMessage` and the platform code `systemCode`; with `declaredStatus`, one that declares this status for the client; with `causeMessage` and `causeSystemCode`, one that has another native error as its cause, or `causeDepth` levels down. With `timeout`, the error that the platform gives when a timeout cancels a call. |
+| `success` | `data`, `message`, `statusCode`, `metadata`, `requestId` |
+| `paginated` | `data`, `page`, `limit`, `total` |
+| `paginatedCursor` | `data`, `nextCursor`, `prevCursor`, `limit`, `total` |
 
 ## 12. Versioning
 
 The spec follows its own semantic versioning. Additive, backward-compatible
-clarifications bump the minor; any change to required output is a new major.
+clarifications bump the minor; any change to required output is a new major. The
+exception is a security fix, which MAY tighten required output in a minor: every
+requirement that a version changes or adds is named in the history below.
+
+## 13. History
+
+**1.2**
+
+*Security: tightens required output.*
+- Section 4: validation issues and extension members of an error that is not exposed MUST
+  be omitted. 1.1 did not say.
+- Section 4: exposing every 5xx by configuration MUST NOT expose an error that is
+  explicitly hidden, nor a system error.
+- Section 3: core members MUST be protected under their camelCase names too. 1.1 said
+  "core members"; the reference implementation compared the snake_case names.
+
+*Changed or added.*
+- Section 3: `retry_after` MUST be an integer, with fractions rounded up. A delay given as
+  a date MUST be in the header only. "No hint" exists.
+- Section 3: a 4xx or 5xx that is not in the registry MUST keep its number, with the texts
+  given there.
+- Section 4: exposing every 5xx by configuration MUST apply to both formats. `error.code`
+  MUST be sent whatever `expose` says. Stack traces may also be asked for on one response,
+  and have a place in RFC 9457 output.
+- Section 6: a list of issues that was cut MUST end with an `issues_truncated` issue, whose
+  field and message are fixed. The code and the message of a validation error were only in
+  the vectors.
+- Section 7: an error can have a `type`, which MUST NOT change `error.type`, and extension
+  members, which are part of `metadata` in the envelope. 1.1 did not say that `metadata`,
+  `timestamp`, `retry_after` and casing have no place in RFC 9457 output.
+- Section 8: more codes MUST be mapped, those of certificates among them (1.1 said "TLS cert
+  errors"). Failures without a code MUST be reported with the closest one. A status
+  declared for the client MUST win over the code. The lookup MUST reach at least the fourth
+  nested cause. Hiding the code is allowed.
+- Section 9: cursor `limit` and `total` MUST be normalized; an empty or null next cursor
+  means that there is no next page, and is sent as it is; numeric strings MUST keep their
+  value.
+- Sections 3 and 11: the registry of statuses and the format of the inputs are in the
+  vectors, so that a port needs no source code.
+- Section 12: the exception for security fixes.
+
+**1.1**: section 9, `page` and `total` MUST be clamped too, not only `limit`.
+
+**1.0**: first version.
