@@ -128,6 +128,25 @@ app.use(express.errorHandler());                     // → application/problem+
 kit.problem(HttpError.notFound('User not found'));   // → RFC 9457 Problem Details object
 ```
 
+### A type and data of its own
+
+RFC 9457 wants clients to branch on `type`, and lets a problem carry members of its
+own. Give both to the error, or to its [catalog](#domain-error-catalog) entry, and they
+reach clients through the adapters too:
+
+```typescript
+throw new HttpError(403, {
+  message: 'Your balance is 30, but that costs 50.',
+  type: 'out-of-credit',         // a URI, or a name joined to `problemTypeBase`
+  extensions: { balance: 30 },   // members of the problem
+});
+// { type: 'https://errors.example.com/out-of-credit', title: 'Forbidden', status: 403,
+//   detail: 'Your balance is 30, but that costs 50.', balance: 30 }
+```
+
+`kit.error()` shows `extensions` inside `metadata`, so the same error carries the same
+data in both formats.
+
 ## Socket & system errors
 
 `HttpError.fromError()` (and therefore every adapter) recognizes Node.js

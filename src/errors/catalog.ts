@@ -10,6 +10,7 @@
 
 import type { CatalogEntry, HttpErrorOptions } from '../types';
 import { clonePlain } from '../clone';
+import { getErrorDefinition } from '../constants/error-definitions';
 import { HttpError } from './HttpError';
 
 /** A factory produced by {@link createErrorCatalog} */
@@ -27,10 +28,12 @@ export type CatalogFactory = (message?: string, options?: Omit<HttpErrorOptions,
  *   USER_NOT_FOUND: { status: 404, message: 'User does not exist' },
  *   PLAN_LIMIT_REACHED: { status: 402, message: 'Upgrade your plan' },
  *   PAYMENT_GATEWAY_DOWN: { status: 502, expose: false },
+ *   OUT_OF_CREDIT: { status: 403, type: 'out-of-credit' },
  * });
  *
  * throw Errors.USER_NOT_FOUND();                    // default message
  * throw Errors.USER_NOT_FOUND('No user with id 42'); // override message
+ * throw Errors.OUT_OF_CREDIT('That costs 50.', { extensions: { balance: 30 } });
  * ```
  */
 export function createErrorCatalog<T extends Record<string, CatalogEntry>>(
@@ -41,15 +44,18 @@ export function createErrorCatalog<T extends Record<string, CatalogEntry>>(
     for (const key of Object.keys(catalog) as Array<keyof T>) {
         const entry = catalog[key];
         if (entry === undefined) continue;
+        getErrorDefinition(entry.status); // throws for a status that no error can have: now, not inside a request
         factories[key] = (message?: string, options: Omit<HttpErrorOptions, 'errorCode'> = {}) =>
             new HttpError(entry.status, {
                 ...options,
-                message: message ?? entry.message ?? options.message,
+                message: message ?? options.message ?? entry.message,
                 errorCode: String(key),
                 expose: options.expose ?? entry.expose,
-                // A copy: the entry outlives the request, and what one request writes into
+                type: options.type ?? entry.type,
+                // Copies: the entry outlives the request, and what one request writes into
                 // `err.metadata` must not be sent to the following ones.
                 metadata: options.metadata ?? clonePlain(entry.metadata),
+                extensions: options.extensions ?? clonePlain(entry.extensions),
             });
     }
 

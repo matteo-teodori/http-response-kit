@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { HttpError } from '../src/errors/HttpError';
+import { createResponseKit } from '../src/kit';
 import { toProblem, isProblemDetails, PROBLEM_CONTENT_TYPE } from '../src/responses/problem';
 
 describe('RFC 9457 Problem Details', () => {
@@ -43,8 +44,69 @@ describe('RFC 9457 Problem Details', () => {
     });
 
     it('extensions must not override reserved members', () => {
-        const problem = HttpError.notFound().toProblemDetails({ extensions: { status: 200 } });
-        expect(problem.status).toBe(404);
+        const problem = new HttpError(404, { extensions: { status: 200 } }).toProblemDetails({ extensions: { title: 'x' } });
+        expect(problem).toMatchObject({ status: 404, title: 'Not Found' });
+    });
+
+    it('extensions may be called like a member of every object', () => {
+        expect(HttpError.notFound().toProblemDetails({ extensions: { constructor: 'ACME' } }).constructor).toBe('ACME');
+    });
+
+    describe('a type and extensions of its own (the example of RFC 9457)', () => {
+        const typeBase = 'https://example.com/probs';
+        const outOfCredit = new HttpError(403, {
+            message: 'Your balance is 30, but that costs 50.',
+            type: 'out-of-credit',
+            extensions: { balance: 30, accounts: ['/account/1'] },
+        });
+
+        it('a name is joined to the base, and identifies nothing without one', () => {
+            expect(outOfCredit.toProblemDetails({ typeBase })).toEqual({
+                type: 'https://example.com/probs/out-of-credit',
+                title: 'Forbidden',
+                status: 403,
+                detail: 'Your balance is 30, but that costs 50.',
+                balance: 30,
+                accounts: ['/account/1'],
+            });
+            expect(outOfCredit.toProblemDetails().type).toBe('about:blank');
+        });
+
+        it.each(['https://other.io/p', 'urn:problem:x', '/probs/x'])('the URI %s is sent as it is', (type) => {
+            expect(new HttpError(403, { type }).toProblemDetails({ typeBase }).type).toBe(type);
+            expect(new HttpError(403, { type }).toProblemDetails().type).toBe(type);
+        });
+
+        it('those of one response are added to those of the error, and win', () => {
+            const problem = outOfCredit.toProblemDetails({ extensions: { balance: 31, help: '/topup' } });
+            expect(problem).toMatchObject({ balance: 31, help: '/topup', accounts: ['/account/1'] });
+        });
+
+        it('a hidden error keeps its extensions to itself', () => {
+            const hidden = new HttpError(502, { extensions: { shard: 'secret' } });
+            expect(hidden.toProblemDetails()).not.toHaveProperty('shard');
+            expect(createResponseKit().error(hidden).metadata).toBeUndefined();
+        });
+
+        it('an ORM entity given as extensions sends what its toJSON() shows, in both formats', () => {
+            class User { id = 1; passwordHash = 'secret'; toJSON() { return { id: this.id }; } }
+            const extensions = new User() as never;
+            const err = new HttpError(409, { extensions });
+            for (const body of [
+                err.toProblemDetails(), HttpError.conflict().toProblemDetails({ extensions }),
+                createResponseKit().problem(err), createResponseKit().error(err).metadata,
+            ]) {
+                expect(body).toMatchObject({ id: 1 });
+                expect(body).not.toHaveProperty('passwordHash');
+            }
+        });
+
+        it('the standard envelope shows them inside metadata, and keeps the type of the status', () => {
+            const err = new HttpError(403, { type: 'out-of-credit', extensions: { balance: 30, a: 1 }, metadata: { a: 2 } });
+            const body = createResponseKit({ problemTypeBase: typeBase }).error(err);
+            expect(body.metadata).toEqual({ balance: 30, a: 2 });
+            expect(body.error.type).toBe('forbidden');
+        });
     });
 
     it('toProblem() should accept any error type', () => {

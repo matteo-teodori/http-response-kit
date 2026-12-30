@@ -33,12 +33,30 @@ describe('createErrorCatalog', () => {
         expect(Errors.LOUD_FAILURE().expose).toBe(true);
     });
 
-    it('should give every error its own copy of the metadata', () => {
-        const { QUOTA } = createErrorCatalog({ QUOTA: { status: 402, metadata: { docs: '/billing', limits: { seats: 1 } } } });
-        const first = QUOTA().metadata!;
-        first.customer = 'alice@example.com';
-        (first.limits as { seats: number }).seats = 99;
-        expect(QUOTA().metadata).toEqual({ docs: '/billing', limits: { seats: 1 } });
+    it('should give every error its own copy of the metadata and extensions', () => {
+        const shared = { docs: '/billing', limits: { seats: 1 } };
+        const { QUOTA } = createErrorCatalog({ QUOTA: { status: 402, metadata: shared, extensions: shared } });
+        for (const member of ['metadata', 'extensions'] as const) {
+            const first = QUOTA()[member]!;
+            first.customer = 'alice@example.com';
+            (first.limits as { seats: number }).seats = 99;
+            expect(QUOTA()[member]).toEqual({ docs: '/billing', limits: { seats: 1 } });
+        }
+    });
+
+    it('should carry a problem type and extensions, which a call can replace', () => {
+        const { OUT_OF_CREDIT } = createErrorCatalog({ OUT_OF_CREDIT: { status: 403, type: 'out-of-credit', extensions: { balance: 0 } } });
+        const typeBase = 'https://err.io';
+        expect(OUT_OF_CREDIT().toProblemDetails({ typeBase })).toMatchObject({ type: 'https://err.io/out-of-credit', code: 'OUT_OF_CREDIT', balance: 0 });
+        expect(OUT_OF_CREDIT('x', { extensions: { balance: 30 } }).toProblemDetails()).toMatchObject({ detail: 'x', balance: 30 });
+    });
+
+    it('should honor a message given in the options', () => {
+        expect(Errors.USER_NOT_FOUND(undefined, { message: 'No user 42' }).message).toBe('No user 42');
+    });
+
+    it('should refuse an impossible status when the catalog is created, not inside a request', () => {
+        expect(() => createErrorCatalog({ TYPO: { status: 4040 } })).toThrow(RangeError);
     });
 
     it('should pass through options (metadata, retryAfter)', () => {

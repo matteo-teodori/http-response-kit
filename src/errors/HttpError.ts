@@ -5,6 +5,7 @@
 
 import type { HttpErrorOptions, ProblemDetails, ProblemOptions, ValidationIssue } from '../types';
 import { type HttpClientErrorCode, type HttpServerErrorCode } from '../constants/status-codes';
+import { shownMembers } from '../clone';
 import { getErrorDefinition } from '../constants/error-definitions';
 import { adoptError, declaredStatus, type ForeignError } from './own-status';
 import { mapSystemError } from './system-errors';
@@ -134,6 +135,12 @@ export function wrapError(error: unknown, status: number, options: HttpErrorOpti
     return wrapped;
 }
 
+/** RFC 9457 `type`: a URI as it is, a name joined to the base. Without a base a name identifies nothing. */
+function problemTypeUri(type: string, base: string | undefined): string {
+    if (/^([a-z][a-z\d+.-]*:|\/)/i.test(type)) return type;
+    return base ? `${base.replace(/\/$/, '')}/${type}` : 'about:blank';
+}
+
 /**
  * Custom HTTP Error class that extends the native Error class.
  * Provides structured error information for HTTP responses.
@@ -162,6 +169,13 @@ export function wrapError(error: unknown, status: number, options: HttpErrorOpti
  * // Using factory methods
  * throw HttpError.notFound('Resource not found');
  * throw HttpError.validation([{ field: 'email', message: 'Invalid email' }]);
+ *
+ * // With a problem type and members of its own (RFC 9457)
+ * throw new HttpError(403, {
+ *   message: 'Your balance is 30, but that costs 50.',
+ *   type: 'out-of-credit',
+ *   extensions: { balance: 30 },
+ * });
  * ```
  */
 export class HttpError extends Error {
@@ -217,6 +231,12 @@ export class HttpError extends Error {
     /** RFC 9457 `instance` URI for this specific occurrence */
     readonly instance: string | undefined;
 
+    /** RFC 9457 `type` given to this error (the `type` option), as opposed to `type`, that of its status */
+    readonly problemType: string | undefined;
+
+    /** RFC 9457 extension members */
+    readonly extensions: Record<string, unknown> | undefined;
+
     /**
      * Creates a new HttpError instance
      *
@@ -256,6 +276,8 @@ export class HttpError extends Error {
         this.validationErrors = options.validationErrors;
         this.headers = headers;
         this.instance = options.instance;
+        this.problemType = options.type;
+        this.extensions = options.extensions;
 
         // Native ES2022 error cause + typed accessor. The accessor promises an Error,
         // and a `catch` can give anything: wrap the rest, so that the logs lose nothing.
@@ -333,9 +355,7 @@ export class HttpError extends Error {
     toProblemDetails(options: ProblemOptions = {}): ProblemDetails {
         const exposed = options.expose ?? this.expose;
         const problem: ProblemDetails = {
-            type: options.typeBase
-                ? `${options.typeBase.replace(/\/$/, '')}/${this.type}`
-                : 'about:blank',
+            type: problemTypeUri(this.problemType ?? this.type, options.typeBase),
             title: this.title,
             status: this.code,
             detail: exposed ? this.message : this.details,
@@ -358,11 +378,12 @@ export class HttpError extends Error {
             const causes = this.getCauseChain();
             if (causes.length > 0) problem.causes = causes;
         }
-        if (options.extensions) {
-            for (const [key, value] of Object.entries(options.extensions)) {
-                if (!(key in problem)) {
-                    problem[key] = value;
-                }
+        const { readExtensions = shownMembers } = options;
+        const own = exposed && this.extensions ? readExtensions(this.extensions) : undefined;
+        for (const [key, value] of Object.entries({ ...own, ...shownMembers(options.extensions) })) {
+            // Not `in`: an extension may be called `constructor`.
+            if (!Object.hasOwn(problem, key)) {
+                problem[key] = value;
             }
         }
 

@@ -75,6 +75,19 @@ export interface HttpErrorOptions {
     headers?: Record<string, string>;
     /** RFC 9457 `instance`: URI identifying this specific occurrence */
     instance?: string;
+    /**
+     * RFC 9457 `type`, what tells two errors with the same status apart: a URI, or a
+     * name that is joined to the kit's `problemTypeBase` (without a base it is not
+     * sent). The standard envelope does not show it: its `error.type` is that of the
+     * status, and `errorCode` does this job there.
+     */
+    type?: string;
+    /**
+     * RFC 9457 extension members: data for the client, such as `{ balance: 30 }`. Sent
+     * when the error is exposed, as members of the problem in Problem Details and as
+     * part of `metadata` in the standard envelope.
+     */
+    extensions?: Record<string, unknown>;
 }
 
 // ============================================================================
@@ -181,9 +194,10 @@ export interface KitConfig {
      */
     messageResolver?: (error: HttpErrorLike) => string | undefined;
     /**
-     * Sanitizer applied to the metadata of ERRORS before serialization
-     * (strip PII, secrets, internal fields...). The metadata of `success()`,
-     * `additionalFields` and validation issues do not pass through it.
+     * Sanitizer applied to the `metadata` and the `extensions` of ERRORS before
+     * serialization, in both formats (strip PII, secrets, internal fields...). The
+     * metadata of `success()`, what a call adds to one response (`additionalFields`,
+     * `extensions`) and validation issues do not pass through it.
      */
     metadataSanitizer?: (metadata: Record<string, unknown>) => Record<string, unknown>;
     /**
@@ -310,12 +324,14 @@ export interface ProblemOptions {
     instance?: string;
     /** Correlation/request id */
     requestId?: string;
-    /** Extra extension members */
+    /** Extension members of this response, added to those of the error. Always sent. */
     extensions?: Record<string, unknown>;
     /** Include stack trace and causes (`kit.problem()` overrides its dev-mode default with it) */
     includeStack?: boolean;
     /** Force-expose (or hide) the error message */
     expose?: boolean;
+    /** What to show of the error's own `extensions`: a kit passes them through its sanitizer. @internal */
+    readExtensions?: (extensions: Record<string, unknown>) => Record<string, unknown>;
 }
 
 // ============================================================================
@@ -378,4 +394,8 @@ export interface CatalogEntry {
     expose?: boolean;
     /** Default metadata */
     metadata?: Record<string, unknown>;
+    /** Default RFC 9457 `type`: a URI, or a name joined to the kit's `problemTypeBase` */
+    type?: string;
+    /** Default RFC 9457 extension members */
+    extensions?: Record<string, unknown>;
 }

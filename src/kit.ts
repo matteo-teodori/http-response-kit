@@ -128,9 +128,10 @@ export class ResponseKit {
     }
 
     /**
-     * Run a user hook. One that throws, or returns what `isValid` refuses, is reported to
-     * `onHookError` and gives `undefined`: the caller falls back to its default. Hooks are
-     * synchronous, so a promise is refused, and observed: its rejection would end the process.
+     * Run code of the user's, such as a hook. If it throws, or returns what `isValid` refuses,
+     * `onHookError` is told and the result is `undefined`: the caller falls back to its default.
+     * Hooks are synchronous, so a promise is refused, and observed: its rejection would end the
+     * process.
      */
     private callHook<T>(hook: string, run: () => unknown, isValid: (value: unknown) => value is T): T | undefined {
         try {
@@ -318,7 +319,7 @@ export class ResponseKit {
         }
 
         // Include metadata only when the error is exposable (may contain internals)
-        const metadata = exposed ? this.sanitized('metadata', () => shownMembers(error.metadata)) : {};
+        const metadata = exposed ? this.publicMetadata(error) : {};
         if (Object.keys(metadata).length > 0) {
             response.metadata = metadata;
         }
@@ -330,6 +331,14 @@ export class ResponseKit {
         }
 
         return this.finalize(response);
+    }
+
+    /** What `metadata` shows of an error: its extensions and its metadata. */
+    private publicMetadata(error: HttpError): Record<string, unknown> {
+        return this.sanitized('metadata', () => {
+            const metadata = shownMembers(error.metadata);
+            return error.extensions ? { ...shownMembers(error.extensions), ...metadata } : metadata;
+        });
     }
 
     /** The data of an error that `read` gives, after the user's sanitizer. */
@@ -361,6 +370,7 @@ export class ResponseKit {
             typeBase: options.typeBase ?? this.config.problemTypeBase,
             requestId: this.resolveRequestId(options.requestId),
             includeStack: options.includeStack ?? this.isDevelopment(),
+            readExtensions: (extensions) => this.sanitized('extensions', () => shownMembers(extensions)),
         });
         problem.detail = this.resolveMessage(httpError, exposed);
         // That method is the error's own, and in an older copy of the package it sends them.

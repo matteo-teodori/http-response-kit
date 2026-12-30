@@ -365,6 +365,19 @@ describe('User hooks that return the wrong thing are contained too', () => {
         expect(login.token).toBe('T0K');
     });
 
+    it('a sanitizer runs on the extensions of an error in both formats, and fails closed in both', () => {
+        const err = new HttpError(403, { extensions: { token: 'secret', balance: 30 }, metadata: { id: 1 } });
+        const safe = createResponseKit({ metadataSanitizer: ({ token: _token, ...rest }) => rest });
+        expect(safe.error(err).metadata).toEqual({ balance: 30, id: 1 });
+        expect(safe.problem(err)).toMatchObject({ balance: 30 });
+        const broken = createResponseKit({ metadataSanitizer: () => { throw new Error('down'); } });
+        for (const body of [safe.problem(err), broken.problem(err), broken.error(err)]) {
+            expect(JSON.stringify(body)).not.toContain('secret');
+        }
+        // Those of one response are the caller's own, like `additionalFields`.
+        expect(broken.problem(err, { extensions: { token: 'mine' } }).token).toBe('mine');
+    });
+
     it('a sanitizer may pick from metadata that is circular', () => {
         const circular: Record<string, unknown> = { id: 1 };
         circular.self = circular;
