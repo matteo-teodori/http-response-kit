@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - Unreleased
+
+Only the defects that leaked data, let a request through, ended the process or
+came with 2.1.0. No option, export or type changes.
+
+### Security
+- **`responseTransformer` no longer cancels `toJSON()`.** Since 2.1.0 any
+  transformer, even `(r) => r`, turned class instances into plain objects: the
+  fields an ORM entity hides, such as a password hash, were sent to clients, and
+  Decimals and Buffers changed shape. Class instances now reach the hook by
+  reference, as in 2.0.0: do not edit them in place.
+- **No stack traces in production bundles.** esbuild and Rolldown, on their default
+  platform, replace `process.env.NODE_ENV` with `"development"`, which turned
+  development mode on. It is now read at run time. If you followed our own
+  documentation and wrote `isDevelopment: process.env.NODE_ENV === 'development'`,
+  delete that line: it repeats the default and brings the leak back.
+- **Validation issues of a hidden error are no longer sent.** An error with
+  `expose: false`, which is every 5xx by default, now omits `error.errors` (`errors`
+  in Problem Details) like its message and metadata.
+- **Metadata of a catalog entry is copied for each error.** It was one object for all
+  requests: what one wrote into `err.metadata` was sent to the following ones.
+- **`asyncHandler()` no longer lets a request through** when the wrapped handler
+  rejects without a reason (`Promise.reject()`): Express read it as "carry on" and
+  ran the protected route.
+- **A failing `onError` hook no longer ends the process or replaces the answer.** One
+  that throws or rejects is reported to `onHookError`, which may itself be async, or to
+  `console.error` when there is none.
+
+### Fixed
+- `paginated()` keeps the value of numeric strings, as node-postgres returns
+  `COUNT(*)`, and of BigInt, and computes the pages when `totalPages` is `null`. Since
+  2.1.0 they became `total: 0`, `page: 1`, `limit: 1` and `total_pages: 0`.
+- `kit.error()` works on runtimes without a global `process`; it threw a
+  `ReferenceError`.
+- The README was cut off in the middle of its last section since 2.0.0. Its examples now
+  compile with the types of the frameworks, and its manual Express handler sends the
+  headers of the error (`WWW-Authenticate`, `Retry-After`).
+
 ## [2.1.0] - 2026-07-24
 
 Maturity release addressing an external technical audit end to end. No breaking
