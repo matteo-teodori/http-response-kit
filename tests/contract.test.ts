@@ -10,6 +10,7 @@ import { describe, it, expect, vi } from 'vitest';
 import Ajv2020 from 'ajv/dist/2020';
 import type { ValidateFunction } from 'ajv';
 import addFormats from 'ajv-formats';
+import Fastify from 'fastify';
 import { createResponseKit } from '../src/kit';
 import { createApi } from '../src/api';
 import { HttpError } from '../src/errors/HttpError';
@@ -61,6 +62,27 @@ describe('Schema shape', () => {
         };
         expect(Object.keys(c.schemas)).toEqual(['SuccessResponse', 'ErrorResponse', 'ProblemDetails']);
         expect(c.responses.Problem.content['application/problem+json']).toBeDefined();
+    });
+});
+
+describe('A serializer that follows the schemas loses nothing', () => {
+    it.each(CASINGS)('Fastify, with the schemas as response schemas [%s]', async (casing) => {
+        const kit = createResponseKit({ casing });
+        const set = schemas({ casing });
+        const conflict = new HttpError(409, { metadata: { a: 1 }, extensions: { b: 2 }, validationErrors: [{ field: 'f', message: 'm' }] });
+        const bodies: Record<string, { schema: object; body: object }> = {
+            '/page': { schema: set.successResponseSchema, body: kit.paginated([{ id: 1 }], { page: 1, limit: 1, total: 3 }) },
+            '/error': { schema: set.errorResponseSchema, body: kit.error(conflict, { additionalFields: { docs: '/d' }, includeStack: true }) },
+            '/problem': { schema: set.problemDetailsSchema, body: kit.problem(conflict, { instance: '/x', includeStack: true }) },
+        };
+        const app = Fastify();
+        for (const [path, { schema, body }] of Object.entries(bodies)) {
+            app.get(path, { schema: { response: { 200: schema } } }, async () => body);
+        }
+        for (const [path, { body }] of Object.entries(bodies)) {
+            expect((await app.inject(path)).json(), path).toEqual(JSON.parse(JSON.stringify(body)));
+        }
+        await app.close();
     });
 });
 

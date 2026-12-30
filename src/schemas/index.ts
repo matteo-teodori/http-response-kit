@@ -43,6 +43,13 @@ const CASED = {
 const key = (casing: SchemaCasing, k: keyof typeof CASED): string => CASED[k][casing];
 const suffix = (casing: SchemaCasing): string => (casing === 'camel' ? '.camel' : '');
 
+/**
+ * `additionalProperties: true` is what JSON Schema assumes, so validators see no difference.
+ * Serializers and code generators do: without it Fastify drops every member the schema does
+ * not list, pagination and Problem Details extensions included.
+ */
+const OPEN = { additionalProperties: true } as const;
+
 /** A single JSON Schema object (draft 2020-12). */
 export type JsonSchema = Record<string, unknown>;
 
@@ -68,8 +75,9 @@ function buildSuccessSchema(casing: SchemaCasing): JsonSchema {
             [key(casing, 'request_id')]: { type: 'string' },
             data: {},
             message: { type: 'string' },
-            metadata: { type: 'object' },
+            metadata: { type: 'object', ...OPEN },
         },
+        ...OPEN,
     };
 }
 
@@ -99,9 +107,11 @@ function buildErrorSchema(casing: SchemaCasing): JsonSchema {
                     stack: { type: 'string' },
                     causes: { type: 'array', items: { type: 'string' } },
                 },
+                ...OPEN,
             },
-            metadata: { type: 'object' },
+            metadata: { type: 'object', ...OPEN },
         },
+        ...OPEN,
     };
 }
 
@@ -128,6 +138,7 @@ function buildProblemSchema(): JsonSchema {
             errors: { type: 'array', items: validationIssueSchema },
             request_id: { type: 'string' },
         },
+        ...OPEN,
     };
 }
 
