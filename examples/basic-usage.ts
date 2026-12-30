@@ -16,7 +16,6 @@ import {
 // ============================================================================
 
 const api = createResponseKit({
-    isDevelopment: process.env.NODE_ENV === 'development',
     customMessages: { 404: 'Nothing to see here.' },
 });
 

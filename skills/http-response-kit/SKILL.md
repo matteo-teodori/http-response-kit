@@ -18,10 +18,11 @@ objects break the project contract.
    ```typescript
    // src/lib/api.ts (or similar - look for an existing one before creating it!)
    import { createResponseKit } from 'http-response-kit';
-   export const api = createResponseKit({
-     isDevelopment: process.env.NODE_ENV === 'development',
-   });
+   export const api = createResponseKit();
    ```
+
+   Do not set `isDevelopment` from `process.env.NODE_ENV`: the kit already reads it at
+   run time, while a bundler can turn that expression into `true` in production.
 
 2. **Never build response envelopes by hand.** Success = `api.ok(data)`,
    `api.created(data)`, `api.success({...})`, `api.paginated(...)`. Errors =

@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { build } from 'esbuild';
+import { join } from 'node:path';
 import { createResponseKit } from '../src/kit';
 import { HttpError } from '../src/errors/HttpError';
 import type { KitConfig } from '../src/types';
@@ -133,5 +135,34 @@ describe('createResponseKit (isolated instances)', () => {
         expect(kitProd.error(err).error.stack).toBeUndefined();
         expect(kitDev.error(err).error.causes).toEqual(['Error: root cause']);
         expect(kitDev.error(err).error.stack).toBeDefined();
+    });
+});
+
+describe('development mode, when it is not configured', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
+    });
+    const stack = (kit = createResponseKit()) => kit.error(HttpError.internalServerError('secret')).error.stack;
+
+    it('follows NODE_ENV at run time', () => {
+        vi.stubEnv('NODE_ENV', 'development');
+        expect(stack()).toContain('secret');
+        vi.stubEnv('NODE_ENV', 'production');
+        expect(stack()).toBeUndefined();
+    });
+
+    it('is off where there is no `process`', () => {
+        vi.stubGlobal('process', undefined);
+        expect(stack()).toBeUndefined();
+    });
+
+    it('is not decided by a bundler', async () => {
+        // On its default platform esbuild replaces `process.env.NODE_ENV` with "development".
+        const bundle = await build({
+            entryPoints: [join(__dirname, '../src/kit.ts')], bundle: true, write: false, format: 'iife', globalName: 'bundled',
+        });
+        const { create } = new Function(`${bundle.outputFiles[0]!.text}; return { create: bundled.createResponseKit };`)() as { create: typeof createResponseKit };
+        expect(stack(create())).toBeUndefined();
     });
 });

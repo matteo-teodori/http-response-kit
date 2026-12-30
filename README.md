@@ -81,7 +81,11 @@ api.error(err).error.message;    // 'An unexpected error occurred on the server.
 throw new HttpError(503, { message: 'Maintenance until 17:00 UTC', expose: true });
 ```
 
-Stack traces and cause chains are only serialized in development mode.
+Stack traces and cause chains, which contain the original message, are only serialized
+in development mode (`NODE_ENV` is `development` at run time, or `isDevelopment: true`)
+or when you pass `includeStack: true`. Leave `isDevelopment` out rather than writing
+`isDevelopment: process.env.NODE_ENV === 'development'`: some bundlers replace that
+expression with `true`, in production too.
 
 ## RFC 9457 Problem Details
 
@@ -217,7 +221,6 @@ never step on each other:
 import { createResponseKit } from 'http-response-kit';
 
 const kit = createResponseKit({
-  isDevelopment: process.env.NODE_ENV === 'development',
   casing: 'camel',                 // statusCode / retryAfter instead of snake_case
   format: 'problem',
   problemTypeBase: 'https://errors.example.com',
@@ -351,7 +354,7 @@ const { successResponseSchema, errorResponseSchema } = schemas({ casing: 'camel'
 
 ```typescript
 createResponseKit({
-  isDevelopment: false,                   // stack traces + cause chains in responses
+  isDevelopment: false,                   // stack traces + cause chains (default: NODE_ENV is "development")
   includeTimestamp: true,                 // ISO timestamp on every response
   format: 'standard',                     // 'standard' | 'problem' (RFC 9457)
   casing: 'snake',                        // 'snake' | 'camel' ENVELOPE keys (see note below)

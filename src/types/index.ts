@@ -136,7 +136,11 @@ export type ResponseFormat = 'standard' | 'problem';
  * every `createResponseKit()` call owns an isolated copy of this).
  */
 export interface KitConfig {
-    /** Enable development mode (includes stack traces) */
+    /**
+     * Enable development mode (includes stack traces). Default: `NODE_ENV` is
+     * "development", read at run time. Do not pass `process.env.NODE_ENV === ...`
+     * here: a bundler can rewrite it to `true`.
+     */
     isDevelopment?: boolean;
     /** Include timestamp in responses (default: true) */
     includeTimestamp?: boolean;

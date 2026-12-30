@@ -94,7 +94,10 @@ export class ResponseKit {
 
     /** Whether dev mode is active (stack traces, cause chains) */
     isDevelopment(): boolean {
-        return this.config.isDevelopment ?? process.env.NODE_ENV === 'development';
+        // Through `globalThis` on purpose. Bundlers replace the text `process.env.NODE_ENV`, some
+        // with "development" by default, and some runtimes have no `process`: neither may turn
+        // stack traces on in production, or make every error answer throw.
+        return this.config.isDevelopment ?? globalThis.process?.env?.NODE_ENV === 'development';
     }
 
     private finalize<R extends Record<string, unknown>>(response: R): R {
@@ -438,7 +441,6 @@ export class ResponseKit {
  * @example
  * ```ts
  * const api = createResponseKit({
- *   isDevelopment: process.env.NODE_ENV === 'development',
  *   format: 'problem',
  *   problemTypeBase: 'https://errors.example.com',
  * });
