@@ -10,7 +10,7 @@ cd http-response-kit
 npm install
 ```
 
-Requires Node.js >= 18.
+Requires Node.js >= 20.19, the minimum of the tools (the library itself runs on any Node 20).
 
 ## Workflow
 
@@ -33,10 +33,18 @@ npm run ci          # everything, same as CI
 
 - One logical change per PR.
 - Describe **why**, not only what.
-- CI (typecheck, lint, tests on Node 18/20/22, build) must be green.
+- CI (typecheck, lint, tests, build, compiled-artifact tests on Node 20/22/24/26) must be green.
 
 ## Releasing (maintainers)
 
-1. Update `CHANGELOG.md` and bump `version` in `package.json`.
-2. Tag: `git tag vX.Y.Z && git push --tags`.
-3. The `release.yml` workflow publishes to npm with provenance.
+1. Choose the version with [SUPPORT.md](SUPPORT.md) at hand: a changed status, member
+   or type is not a patch.
+2. GitHub switches scheduled workflows off after 60 days without activity. If CodeQL or
+   Scorecard are off, `gh workflow enable codeql.yml` (and `scorecard.yml`): the next push
+   starts them.
+3. Date the entry in `CHANGELOG.md`, run `npm version --no-git-tag-version X.Y.Z`, push
+   to `main` and wait for every workflow to be green.
+4. Tag that commit and push only the tag: `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`.
+   Never `git push --tags`: every version tag it sends is published.
+5. `release.yml` tests, packs and publishes that tarball to npm with provenance. To see
+   beforehand what it will contain: `npm run build && npm pack --dry-run`.
