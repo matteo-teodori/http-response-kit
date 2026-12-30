@@ -26,3 +26,8 @@ test('fromError passes a foreign-realm HttpError through unchanged', () => {
     const esmErr = EsmHttpError.notFound('z');
     assert.strictEqual(cjs.HttpError.fromError(esmErr), esmErr);
 });
+
+test('the class keeps its name, which loggers print as the type of the error', () => {
+    assert.strictEqual(EsmHttpError.notFound().constructor.name, 'HttpError');
+    assert.strictEqual(cjs.HttpError.notFound().constructor.name, 'HttpError');
+});

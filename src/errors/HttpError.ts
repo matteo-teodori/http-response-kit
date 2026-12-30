@@ -134,6 +134,9 @@ export function wrapError(error: unknown, status: number, options: HttpErrorOpti
  * ```
  */
 export class HttpError extends Error {
+    /** Bundlers rename the class to `_HttpError`, and loggers print the name of the constructor. @internal */
+    static readonly name: string = 'HttpError';
+
     /**
      * Brand marking this object as an `HttpError` across realms and duplicate
      * copies of the class. Prefer {@link HttpError.isHttpError} over `instanceof`.
