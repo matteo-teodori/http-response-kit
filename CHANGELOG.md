@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Maturity release addressing an external technical audit end to end. No breaking
 changes: every fix is backward compatible.
 
+> **Correction, added with 2.1.1.** The sentence above is wrong. This is what an
+> application on 2.0.0 could notice:
+> - Fastify schema-validation failures answer 422, not 400 (`validationStatus: 400`
+>   restores it).
+> - A `retryAfter` that is a fraction, a negative number or a string throws a
+>   `RangeError`. A limiter that divides milliseconds by 1000 turned its 429 into a 500.
+> - `retryAfter: 0` appears in the body as `retry_after: 0`; it was left out.
+> - `paginated()` clamps: a zero-based `page: 0` is sent as 1, a fractional `limit` is
+>   rounded down, strings and BigInt lost their value (fixed in 2.1.1).
+> - `responseTransformer` received class instances without their methods (fixed in 2.1.1).
+> - `err.headers` is a frozen copy: adding a header to a caught error throws a
+>   `TypeError`. Its values are strings: an array, which TypeScript refused but Node
+>   accepted, is joined with commas, so two cookies become one broken cookie.
+> - `err.retryAfter` is typed `number | Date | undefined`: code that reads it as a number
+>   no longer compiles.
+
 ### Fixed
 - **CRITICAL — CommonJS error detection.** `HttpError` is now branded with a
   `Symbol.for()` and `isHttpError()` checks that brand instead of `instanceof`.

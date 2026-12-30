@@ -8,7 +8,8 @@ document states what stability you can rely on.
 The package follows [Semantic Versioning 2.0.0](https://semver.org/). Given a
 version `MAJOR.MINOR.PATCH`:
 
-- **PATCH** — bug fixes only; no observable contract change.
+- **PATCH** — bug fixes only; no observable contract change. The one exception is
+  a security fix, which may hide what a response was leaking.
 - **MINOR** — new, backward-compatible functionality. Existing code keeps working.
 - **MAJOR** — a breaking change to the public API or the wire format.
 

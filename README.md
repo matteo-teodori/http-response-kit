@@ -162,7 +162,8 @@ different casing/format. The safest way is `createApi()`, which binds the kit an
 every adapter together so they can't diverge:
 
 ```typescript
-import { createApi, HttpError } from 'http-response-kit';
+import { createApi } from 'http-response-kit';
+import type { ErrorHandler } from 'hono';
 
 // One call → a kit + adapters that always agree on casing/format
 export const { kit, express, fastify, koa, hono } = createApi({
@@ -181,14 +182,14 @@ fastifyApp.setNotFoundHandler(fastify.notFoundHandler());
 // Koa — register FIRST
 koaApp.use(koa.errorHandler());
 
-// Hono
-honoApp.onError(hono.errorHandler());
+// Hono (its types need the cast)
+honoApp.onError(hono.errorHandler() as ErrorHandler);
 ```
 
 Prefer the individual subpaths? Import them directly, but pass `{ kit }` explicitly:
 
 ```typescript
-import { errorHandler, notFoundHandler, asyncHandler } from 'http-response-kit/express';
+import { errorHandler, notFoundHandler } from 'http-response-kit/express';
 
 app.use(notFoundHandler());
 app.use(errorHandler({ kit, onError: (err, id) => logger.error({ err, requestId: id }) }));
@@ -196,10 +197,13 @@ app.use(errorHandler({ kit, onError: (err, id) => logger.error({ err, requestId:
 
 **Express 4 async routes:** Express 4 does not await handlers, so a rejected
 promise escapes the error pipeline and crashes the process. Wrap async routes
-with `asyncHandler()` (Express 5 handles this natively):
+with `asyncHandler()` (Express 5 handles this natively). In TypeScript its parameters
+need a type:
 
 ```typescript
-app.get('/users/:id', asyncHandler(async (req, res) => {
+import { asyncHandler } from 'http-response-kit/express';
+
+app.get('/users/:id', asyncHandler(async (req: any, res: any) => {
   const user = await findUser(req.params.id);
   if (!user) throw HttpError.notFound('User not found');
   res.json(kit.ok(user));
@@ -211,6 +215,11 @@ Every adapter: sets error headers (`Retry-After`, ...), extracts `x-request-id`
 and emits Problem Details when `format: 'problem'` is configured. The Fastify
 adapter maps schema-validation errors to **422** by default (aligned with
 `HttpError.validation()`); pass `validationStatus: 400` to restore Bad Request.
+
+**Fastify:** an error's own `statusCode` is not used, because it may be the answer
+an upstream gave to you. The `err.statusCode = 418; throw err` of Fastify's
+documentation is therefore answered with a 500: throw
+`new HttpError(418, { message: '...' })` instead.
 
 ## Configuration
 
@@ -301,8 +310,8 @@ automatically, but making it explicit keeps you correct on any transport.
 ## Request correlation
 
 ```typescript
-api.success({ data: user, requestId: req.headers['x-request-id'] });
-api.error(err, { requestId: req.headers['x-request-id'] });
+api.success({ data: user, requestId: req.get('x-request-id') });
+api.error(err, { requestId: req.get('x-request-id') });
 // → responses include request_id; adapters do this automatically
 ```
 
@@ -318,7 +327,7 @@ export const ctx = createRequestContext();
 export const api = createResponseKit({ requestIdProvider: () => ctx.getRequestId() });
 
 // once, as the outermost middleware:
-app.use((req, res, next) => ctx.run({ requestId: req.headers['x-request-id'] }, next));
+app.use((req, res, next) => ctx.run({ requestId: req.get('x-request-id') }, next));
 
 // anywhere downstream — no requestId argument needed:
 api.ok(user);                       // includes request_id
@@ -408,6 +417,8 @@ const api = createResponseKit({
 ## Usage with Express (manual, without adapter)
 
 ```typescript
+import type { NextFunction, Request, Response } from 'express';
+
 const api = createResponseKit();
 
 app.get('/users/:id', async (req, res, next) => {
@@ -420,11 +431,15 @@ app.get('/users/:id', async (req, res, next) => {
   }
 });
 
-app.use((err, req, res, next) => {
+app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) return next(err);
   const error = HttpError.fromError(err);
-  res.status(error.code).json(api.error(error));
+  res.status(error.code).set(error.getHeaders()).json(api.error(error));
 });
 ```
+
+`getHeaders()` matters: without it a 401 leaves without `WWW-Authenticate` and a 429
+without `Retry-After`.
 
 ## Choosing a response profile
 
@@ -517,4 +532,13 @@ OpenAPI tooling via `http-response-kit/schemas`.
 
 ## Contributing & Security
 
-See [CONTRIBUTING.md](CONTRIBUTING
+See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [SECURITY.md](SECURITY.md)
+to report a vulnerability privately.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for detailed release notes.
+
+## License
+
+MIT © [Matteo Teodori](https://github.com/matteo-teodori)

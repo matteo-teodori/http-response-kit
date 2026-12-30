@@ -15,7 +15,7 @@
 | `metadataSanitizer` | - | strip PII/secrets from metadata before output |
 | `responseTransformer` | - | last-mile shape transformer |
 | `requestIdProvider` | - | `() => string \| undefined` fallback request id (e.g. AsyncLocalStorage) |
-| `onHookError` | - | `(hook, err) => void` notified when a user hook throws (kit falls back safely) |
+| `onHookError` | - | `(hook, err) => void` notified when a user hook throws, or an adapter's `onError` throws or rejects (kit falls back safely) |
 
 `kit.configure(partial)` merges into the instance. `kit.getConfig()` returns a snapshot.
 User hooks are resilient: if one throws, the kit falls back to defaults (never a 500) and calls `onHookError`.
