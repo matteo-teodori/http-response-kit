@@ -24,6 +24,8 @@ export interface KoaLikeContext {
     body?: unknown;
     headers?: Record<string, unknown>;
     request?: { headers?: Record<string, unknown> };
+    response?: { get(name: string): unknown };
+    req?: { aborted?: boolean };
     set(name: string, value: string): void;
 }
 
@@ -36,8 +38,14 @@ export function koaErrorHandler(options: AdapterOptions = {}) {
         try {
             await next();
         } catch (err) {
-            const requestId = extractRequestId(ctx.request?.headers ?? ctx.headers, options.requestIdHeader);
-            const payload = buildErrorPayload(err, requestId, options);
+            const payload = buildErrorPayload(err, {
+                requestId: extractRequestId(ctx.request?.headers ?? ctx.headers, options.requestIdHeader),
+                aborted: ctx.req?.aborted,
+                getHeader: (name) => ctx.response?.get(name),
+                // co-body's mark on a body that does not parse. A SyntaxError with a status proves
+                // nothing by itself: superagent makes one of an upstream's answer.
+                isNative: ({ name, status, body }) => name === 'SyntaxError' && status === 400 && typeof body === 'string',
+            }, options);
 
             ctx.status = payload.status;
             ctx.set('Content-Type', payload.contentType);

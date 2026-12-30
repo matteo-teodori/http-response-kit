@@ -33,11 +33,15 @@ export async function read(res: Response): Promise<Answer> {
 }
 
 /** Serves `listener` on a free port until the test ends. */
-export async function serve(listener: RequestListener): Promise<Send> {
+export async function listen(listener: RequestListener): Promise<number> {
     const server = http.createServer(listener);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     onTestFinished(() => { server.closeAllConnections(); server.close(); });
-    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    return (server.address() as AddressInfo).port;
+}
+
+export async function serve(listener: RequestListener): Promise<Send> {
+    const base = `http://127.0.0.1:${await listen(listener)}`;
     return async (path, init) => read(await fetch(base + path, init));
 }
 
@@ -45,8 +49,8 @@ export interface Setup {
     config?: KitConfig;
     /** Adapter options. A quiet `onError` is the default: most tests fail on purpose. */
     options?: BoundAdapterOptions;
-    /** What the handler of `GET /fail` does */
-    fail?: () => unknown;
+    /** What the handler of `GET /fail` does. It can set headers on the response before failing. */
+    fail?: (setHeader: (name: string, value: string) => void) => unknown;
 }
 
 const quiet: BoundAdapterOptions = { onError: () => undefined };
@@ -55,7 +59,7 @@ const bind = ({ config, options = quiet }: Setup) => ({ api: createApi({ include
 const onExpress = (create: typeof express) => async (setup: Setup): Promise<Send> => {
     const { api, options } = bind(setup);
     const app = create();
-    app.get('/fail', api.express.asyncHandler(async () => { await setup.fail?.(); }));
+    app.get('/fail', api.express.asyncHandler(async (_req, res) => { await setup.fail?.((name, value) => { res.setHeader(name, value); }); }));
     app.use(api.express.notFoundHandler());
     app.use(api.express.errorHandler(options));
     return serve(app);
@@ -65,7 +69,7 @@ const onKoa = (App: typeof Koa) => async (setup: Setup): Promise<Send> => {
     const { api, options } = bind(setup);
     const app = new App();
     app.use(api.koa.errorHandler(options));
-    app.use(async (ctx) => { if (ctx.path === '/fail') await setup.fail?.(); });
+    app.use(async (ctx) => { if (ctx.path === '/fail') await setup.fail?.((name, value) => { ctx.set(name, value); }); });
     return serve(app.callback());
 };
 
@@ -73,7 +77,7 @@ const onHono = (App: typeof Hono) => async (setup: Setup): Promise<Send> => {
     const { api, options } = bind(setup);
     const app = new App();
     app.onError(api.hono.errorHandler(options) as never);
-    app.get('/fail', async (c) => { await setup.fail?.(); return c.text('no failure'); });
+    app.get('/fail', async (c) => { await setup.fail?.((name, value) => { c.header(name, value); }); return c.text('no failure'); });
     return async (path, init) => read(await app.request(path, init));
 };
 
@@ -82,7 +86,7 @@ const onFastify = async (setup: Setup): Promise<Send> => {
     const app = Fastify();
     app.setErrorHandler(api.fastify.errorHandler(options));
     app.setNotFoundHandler(api.fastify.notFoundHandler(options));
-    app.get('/fail', async () => { await setup.fail?.(); });
+    app.get('/fail', async (_request, reply) => { await setup.fail?.((name, value) => { reply.header(name, value); }); });
     await app.ready();
     return serve((req, res) => app.routing(req, res));
 };

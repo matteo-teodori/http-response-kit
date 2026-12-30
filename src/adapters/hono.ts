@@ -15,21 +15,29 @@
  * @module adapters/hono
  */
 
-import { buildErrorPayload, type AdapterOptions } from './shared';
+import { buildErrorPayload, extractRequestId, type AdapterOptions } from './shared';
 
 /** Minimal structural view of a Hono context */
 export interface HonoLikeContext {
-    req: { header(name: string): string | undefined };
+    req: { header(name: string): string | undefined; raw?: { signal?: { aborted: boolean } } };
+    res?: { headers: { get(name: string): string | null } };
     json(body: unknown, status?: number, headers?: Record<string, string>): unknown;
 }
 
 /**
  * Hono `onError` handler producing consistent JSON (or RFC 9457) bodies.
+ * An `HTTPException` keeps its status, its message and the headers of its response.
  */
 export function honoErrorHandler(options: AdapterOptions = {}) {
     return (err: unknown, c: HonoLikeContext): unknown => {
-        const requestId = c.req.header(options.requestIdHeader ?? 'x-request-id');
-        const payload = buildErrorPayload(err, requestId, options);
+        const payload = buildErrorPayload(err, {
+            requestId: extractRequestId({ id: c.req.header(options.requestIdHeader ?? 'x-request-id') }, 'id'),
+            aborted: c.req.raw?.signal?.aborted,
+            getHeader: (name) => c.res?.headers.get(name),
+            // An HTTPException, recognized as Hono's own handler does. Its headers are in its `res`.
+            isNative: ({ getResponse }) => typeof getResponse === 'function',
+            nativeHeaders: ({ res }) => (res as { headers?: unknown } | undefined)?.headers,
+        }, options);
 
         return c.json(payload.body, payload.status, {
             'Content-Type': payload.contentType,

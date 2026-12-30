@@ -160,7 +160,8 @@ status instead of a generic 500:
 | `ETIMEDOUT`, `UND_ERR_CONNECT_TIMEOUT`, `UND_ERR_HEADERS_TIMEOUT`, `AbortSignal.timeout()` | 504 Gateway Timeout |
 | `EAI_AGAIN`, `EMFILE`, `ENOBUFS`, `EADDRNOTAVAIL` | 503 Service Unavailable |
 
-A plain `AbortError` stays a 500: only your code knows why it cancelled the call.
+A client that hangs up is a 400, not a 502. Any other `AbortError` stays a 500: only your
+code knows why it cancelled the call.
 
 ```typescript
 try {
@@ -241,10 +242,48 @@ and emits Problem Details when `format: 'problem'` is configured. The Fastify
 adapter maps schema-validation errors to **422** by default (aligned with
 `HttpError.validation()`); pass `validationStatus: 400` to restore Bad Request.
 
-**Fastify:** an error's own `statusCode` is not used, because it may be the answer
-an upstream gave to you. The `err.statusCode = 418; throw err` of Fastify's
+**Fastify:** a `statusCode` that you put on a plain error is not used, because an
+upstream's would look the same. The `err.statusCode = 418; throw err` of Fastify's
 documentation is therefore answered with a 500: throw
 `new HttpError(418, { message: '...' })` instead.
+
+### Which statuses reach the client
+
+An error that is not an `HttpError` often has the `status` of somebody else's answer:
+the SDK of an upstream puts there what *you* got. A 401 from Stripe means that your key
+was refused, not your user's session. So the status of an error is used only when
+
+1. the error says that it is meant for the client, with a boolean `expose`: `http-errors`
+   and all that is built on it (`express.json()`, `ctx.throw()`, `@fastify/sensible`...);
+2. your framework made it: Fastify's errors and those of `@fastify/error`, Hono's
+   `HTTPException`, a body or a URL that does not parse;
+3. on Express and Fastify, your own response already says it: you set the status before
+   failing or, on Fastify, `@fastify/rate-limit` or `@fastify/basic-auth` (with its option
+   `authenticate`) wrote the header that goes with it. Only the status is used then, not
+   the text.
+
+Anything else is a 500, or a 502/503/504 for a [socket error](#socket--system-errors).
+On Hono that includes `await c.req.json()` with a malformed body, as without this library:
+it throws a plain `SyntaxError`, the same that an upstream's answer gives.
+`validator('json', ...)` answers with the 400.
+
+Some middleware puts a bare `status` on its errors, exactly like an SDK (`express-jwt`,
+`express-oauth2-jwt-bearer`, `express-openapi-validator`), or none (`multer`). Tell them
+apart in one line before the error handler:
+
+```typescript
+app.use((err: unknown, _req: Request, _res: Response, next: NextFunction) => {
+  const headers = { 'WWW-Authenticate': 'Bearer' };
+  next(err instanceof UnauthorizedError ? new HttpError(401, { headers }) : err);
+});
+app.use(express.errorHandler());
+```
+
+To report an upstream failure, wrap it: `new HttpError(502, { cause: err })`. Not
+`createError(502, err)`: `http-errors` keeps the status it finds on `err`. Nor
+`Object.assign(new Error(), await res.json())`: what the other service wrote, an `expose`
+included, looks like yours then. (The AWS SDK does this with the answers of its endpoint.)
+And let the error classes of your application extend `HttpError`.
 
 ## Configuration
 

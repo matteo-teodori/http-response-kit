@@ -140,6 +140,8 @@ export interface ErrorResponseConfig {
     expose?: boolean;
     /** Limit on the validation issues to send, regardless of the error's own and the kit's */
     maxValidationErrors?: number;
+    /** The delay that a limiter wrote on the response, in place of the error's own. @internal */
+    retryAfter?: number | Date | undefined;
 }
 
 // ============================================================================

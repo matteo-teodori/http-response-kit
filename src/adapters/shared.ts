@@ -4,7 +4,9 @@
  */
 
 import type { ErrorResponse, ProblemDetails } from '../types';
-import { HttpError } from '../errors/HttpError';
+import { getErrorDefinition } from '../constants/error-definitions';
+import { formatRetryAfter, HttpError, isError, parseRetryAfter, wrapError } from '../errors/HttpError';
+import { adoptError, claimedStatus, declaredStatus, type ForeignError } from '../errors/own-status';
 import { ResponseKit } from '../kit';
 import { PROBLEM_CONTENT_TYPE } from '../responses/problem';
 
@@ -38,13 +40,65 @@ export interface AdapterOptions {
     maxValidationErrors?: number;
 }
 
+/** What an adapter knows about the exchange it is answering */
+export interface Exchange {
+    /** Correlation id from the request header, or the framework's own */
+    requestId: string | undefined;
+    /** The client hung up */
+    aborted: boolean | undefined;
+    /**
+     * The status that OUR response already has for this error. Left out for Koa and Hono,
+     * which do not use the one set before a failure either.
+     */
+    status?(error: ForeignError): number | undefined;
+    /** Reads a header already set on OUR response */
+    getHeader(name: string): unknown;
+    /** Whether the framework itself made this error, so that its status is for our client */
+    isNative(error: ForeignError): boolean;
+    /** The headers of a native error, where they are not in its `headers` */
+    nativeHeaders?(error: ForeignError): unknown;
+}
+
 /** Normalized payload ready to be sent by any framework */
 export interface ErrorPayload {
     status: number;
     headers: Record<string, string>;
     contentType: string;
     body: ErrorResponse | ProblemDetails;
-    error: HttpError;
+}
+
+/** Applies the rule of `errors/own-status`, with the two proofs that only an adapter has. */
+function toHttpError(err: unknown, exchange: Exchange): HttpError {
+    if (HttpError.isHttpError(err)) {
+        return err;
+    }
+    const error = Object(err) as ForeignError;
+    if (exchange.aborted && (error.name === 'AbortError' || error.code === 'ECONNRESET')) {
+        return wrapError(err, 400, { message: 'Request aborted by the client' });
+    }
+    if (declaredStatus(err) === undefined) {
+        const claimed = claimedStatus(err);
+        // Only an Error, here too: the JSON of another service can have any name and code.
+        if (claimed !== undefined && isError(err) && exchange.isNative(error)) {
+            return adoptError(error, claimed, error.headers ?? exchange.nativeHeaders?.(error));
+        }
+        const ours = claimedStatus({ status: exchange.status?.(error) });
+        if (ours !== undefined) {
+            // The status, not the text: that can still be an upstream's.
+            return wrapError(err, ours, { expose: ours < 500 ? false : undefined, retryAfter: null });
+        }
+    }
+    return HttpError.fromError(err);
+}
+
+/**
+ * The delay that our limiter wrote on the response, when the error has only the default of its
+ * status. Not for every status (403 is that of a ban): some limiters write it on every answer,
+ * and a 404 is not to be tried again.
+ */
+function delayOf(error: HttpError, exchange: Exchange): number | Date | undefined {
+    const isDefault = error.retryAfter === undefined || error.retryAfter === getErrorDefinition(error.code).retryAfter;
+    return isDefault && [403, 429, 503].includes(error.code) ? parseRetryAfter(exchange.getHeader('retry-after')) : undefined;
 }
 
 /** For a kit without `onHookError`. Only the stack: an HTTP client's error also shows the request, token included. */
@@ -71,19 +125,24 @@ async function notify(kit: ResponseKit, hook: () => unknown): Promise<void> {
 
 /**
  * Convert any thrown value into a normalized, ready-to-send error payload.
+ * Never throws: an error handler that fails loses both the answer and the error.
  * @internal
  */
-export function buildErrorPayload(
-    err: unknown,
-    requestId: string | undefined,
-    options: AdapterOptions = {}
-): ErrorPayload {
+export function buildErrorPayload(err: unknown, exchange: Exchange, options: AdapterOptions = {}): ErrorPayload {
     const kit = options.kit ?? fallbackKit;
-    const error = HttpError.fromError(err);
+    const { requestId } = exchange;
+    let error: HttpError;
+    try {
+        error = toHttpError(err, exchange);
+    } catch {
+        // A getter that throws, a revoked Proxy.
+        error = new HttpError(500, { message: 'A value that cannot be read was thrown' });
+    }
     const useProblem = options.problem ?? kit.getConfig().format === 'problem';
 
     void notify(kit, () => options.onError?.(error, requestId));
 
+    const delay = delayOf(error, exchange);
     const output = {
         requestId,
         includeStack: options.includeStack,
@@ -92,10 +151,9 @@ export function buildErrorPayload(
     };
     return {
         status: error.code,
-        headers: error.getHeaders(),
+        headers: { ...error.getHeaders(), ...(delay !== undefined && { 'Retry-After': formatRetryAfter(delay) }) },
         contentType: useProblem ? PROBLEM_CONTENT_TYPE : 'application/json; charset=utf-8',
-        body: useProblem ? kit.problem(error, output) : kit.error(error, output),
-        error,
+        body: useProblem ? kit.problem(error, output) : kit.error(error, { ...output, retryAfter: delay }),
     };
 }
 

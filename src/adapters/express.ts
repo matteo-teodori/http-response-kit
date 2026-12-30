@@ -26,12 +26,15 @@ export interface ExpressLikeRequest {
     method?: string;
     originalUrl?: string;
     url?: string;
+    aborted?: boolean;
 }
 
 /** Minimal structural view of an Express response */
 export interface ExpressLikeResponse {
     headersSent?: boolean;
+    statusCode?: number;
     status(code: number): ExpressLikeResponse;
+    getHeader?(name: string): unknown;
     setHeader(name: string, value: string): unknown;
     json(body: unknown): unknown;
 }
@@ -55,8 +58,14 @@ export function errorHandler(options: AdapterOptions = {}): ExpressErrorHandler 
             return;
         }
 
-        const requestId = extractRequestId(req.headers, options.requestIdHeader);
-        const payload = buildErrorPayload(err, requestId, options);
+        const payload = buildErrorPayload(err, {
+            requestId: extractRequestId(req.headers, options.requestIdHeader),
+            aborted: req.aborted,
+            status: () => res.statusCode,
+            getHeader: (name) => res.getHeader?.(name),
+            // The router's mark on a path parameter that does not decode. Bodies have `expose`.
+            isNative: ({ name, status }) => name === 'URIError' && status === 400,
+        }, options);
 
         res.setHeader('Content-Type', payload.contentType);
         for (const [name, value] of Object.entries(payload.headers)) {

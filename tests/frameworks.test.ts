@@ -2,16 +2,71 @@
  * What every adapter promises, checked on every supported framework (see
  * tests/support/frameworks.ts for why mocks are not enough).
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Request, Response } from 'express';
+import diagnostics from 'node:diagnostics_channel';
+import net from 'node:net';
 import express from 'express';
+import createError from 'http-errors';
 import Fastify from 'fastify';
+import { Hono } from 'hono';
+import { bearerAuth } from 'hono/bearer-auth';
+import { bodyLimit } from 'hono/body-limit';
+import { HTTPException } from 'hono/http-exception';
+import { validator } from 'hono/validator';
 import Koa from 'koa';
 import { createApi } from '../src/api';
 import { HttpError } from '../src/errors/HttpError';
-import { express4, frameworks, Koa2, serve } from './support/frameworks';
+import { believed, refused, refusedJson } from './support/foreign-errors';
+import { express4, frameworks, Koa2, listen, serve } from './support/frameworks';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+describe.each(Object.entries(frameworks))('%s: which statuses reach the client', (name, start) => {
+    // Hono 4 gives its handler only what is an Error.
+    for (const { what, make, status, text } of [...believed, ...refused, ...(name === 'hono 4' ? [] : refusedJson)]) {
+        it(`${what} -> ${status}`, async () => {
+            const send = await start({ fail: async () => { throw await make(); } });
+            const res = await send('/fail');
+            expect(res.status).toBe(status);
+            expect(res.json.status_code).toBe(status);
+            if (text !== undefined) expect(res.json.error.message).toBe(text);
+            expect(res.text + JSON.stringify([...res.headers])).not.toContain('secret');
+            expect(res.headers.get('www-authenticate')).toBeNull();
+            expect(res.headers.get('retry-after')).toBeNull();
+        });
+    }
+
+    it('a connection that the upstream resets -> 502, a call that we cancel -> 500: our client is still there', async () => {
+        const status = async (err: unknown) => (await (await start({ fail: () => { throw err; } }))('/fail')).status;
+        expect(await status(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }))).toBe(502);
+        expect(await status(new DOMException('This operation was aborted', 'AbortError'))).toBe(500);
+    });
+
+    it('a limiter that writes Retry-After on every answer proves nothing about an upstream', async () => {
+        const answer = async (make: () => unknown) => {
+            const send = await start({
+                fail: (setHeader) => { setHeader('Retry-After', '29.5'); setHeader('X-RateLimit-Remaining', '97'); throw make(); },
+            });
+            const { status, headers, json } = await send('/fail');
+            return [status, headers.get('retry-after'), json.retry_after];
+        };
+        for (const status of [401, 403, 429, 503]) {
+            expect((await answer(() => Object.assign(new Error('secret'), { status })))[0], String(status)).toBe(500);
+        }
+        // It has computed the delay of our own refusals, and a 404 is not to be tried again.
+        expect(await answer(() => HttpError.tooManyRequests())).toEqual([429, '30', 30]);
+        expect(await answer(() => HttpError.notFound())).toEqual([404, '29.5', undefined]);
+    });
+
+    it('an error whose members cannot even be read -> 500', async () => {
+        const broken = Object.defineProperties(new Error(), Object.fromEntries(
+            ['name', 'code', 'status', 'expose', 'message'].map((key) => [key, { get() { throw new Error('secret getter'); } }])
+        ));
+        const send = await start({ fail: () => { throw broken; } });
+        expect(await send('/fail')).toMatchObject({ status: 500, json: { success: false, status_code: 500 } });
+    });
+});
 
 describe.each(Object.entries(frameworks))('%s', (_name, start) => {
     it('sends an HttpError: status, message, headers, request id', async () => {
@@ -21,6 +76,16 @@ describe.each(Object.entries(frameworks))('%s', (_name, start) => {
         expect(res.headers.get('content-type')).toMatch(/^application\/json/);
         expect(res.headers.get('retry-after')).toBe('7');
         expect(res.json).toMatchObject({ success: false, status_code: 429, retry_after: 7, request_id: 'r-1', error: { message: 'Slow down' } });
+    });
+
+    it('calls the methods that a class of the application overrides, on the error itself', async () => {
+        class PlanLimit extends HttpError {
+            #plan = 'free'; // cannot be read through an object made from this one
+            override getHeaders() { return { ...super.getHeaders(), 'X-Plan': this.#plan }; }
+        }
+        const send = await start({ fail: (setHeader) => { setHeader('Retry-After', '7'); throw new PlanLimit(429); } });
+        const res = await send('/fail');
+        expect([res.status, res.headers.get('x-plan'), res.headers.get('retry-after'), res.json.retry_after]).toEqual([429, 'free', '7', 7]);
     });
 
     it('hides an unknown error, and gives it to onError', async () => {
@@ -100,5 +165,204 @@ describe('an HttpError where our handler is not in charge keeps its status', () 
         app.get('/', async () => notFound());
         expect((await app.inject('/')).statusCode).toBe(404);
         expect(seen).toEqual([404]);
+    });
+});
+
+const quiet = { onError: () => undefined };
+const post = (body: string, type = 'application/json'): RequestInit => ({ method: 'POST', body, headers: { 'content-type': type } });
+
+describe("the framework's own errors keep their status", () => {
+    describe.each([['express 4', express4], ['express 5', express]])('%s', (_name, create) => {
+        it('a bad body, a body too large, a parameter that does not decode', async () => {
+            const app = create();
+            app.use(create.json({ limit: 100 }));
+            app.post('/', (_req, res) => { res.json({}); });
+            app.get('/items/:id', (_req, res) => { res.json({}); });
+            app.use(createApi().express.errorHandler(quiet));
+            const send = await serve(app);
+            expect((await send('/', post('{"a":'))).status).toBe(400);
+            expect((await send('/', post(JSON.stringify({ a: 'x'.repeat(200) })))).status).toBe(413);
+            expect((await send('/items/%ff')).status).toBe(400);
+        });
+    });
+
+    it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: ctx.throw(), and the SyntaxError of its body parsers', async (_name, App) => {
+        const app = new App();
+        app.use(createApi().koa.errorHandler(quiet));
+        app.use((ctx) => {
+            if (ctx.path === '/throw') ctx.throw(403, 'Not yours', { headers: { 'WWW-Authenticate': 'Bearer' } });
+            throw Object.assign(new SyntaxError('Unexpected end of JSON input'), { status: 400, body: '{"a":' }); // co-body
+        });
+        const send = await serve(app.callback());
+        const res = await send('/throw');
+        expect(res).toMatchObject({ status: 403, json: { error: { message: 'Not yours' } } });
+        expect(res.headers.get('www-authenticate')).toBe('Bearer');
+        expect((await send('/json')).status).toBe(400);
+    });
+
+    it('fastify 5: bodies, also with a parser written as in its documentation', async () => {
+        const app = Fastify({ bodyLimit: 100 });
+        app.setErrorHandler(createApi().fastify.errorHandler(quiet));
+        app.addContentTypeParser('application/custom', { parseAs: 'string' }, (_req, body, done) => {
+            try { done(null, JSON.parse(body as string)); } catch (err) { done(Object.assign(err as Error, { statusCode: 400 }), undefined); }
+        });
+        app.post('/', async () => ({}));
+        const status = async (payload: string, type = 'application/json') =>
+            (await app.inject({ method: 'POST', url: '/', payload, headers: { 'content-type': type } })).statusCode;
+        expect(await status('{"a":')).toBe(400);
+        expect(await status('')).toBe(400);
+        expect(await status('{"a":', 'application/custom')).toBe(400);
+        expect(await status('<a/>', 'application/xml')).toBe(415);
+        expect(await status(JSON.stringify({ a: 'x'.repeat(200) }))).toBe(413);
+    });
+
+    it('fastify 5: those that an application makes with @fastify/error', async () => {
+        const app = Fastify();
+        app.setErrorHandler(createApi().fastify.errorHandler(quiet));
+        app.get('/', async () => { throw Object.assign(new Error('Your plan allows 3 projects'), { name: 'FastifyError', code: 'PLAN_LIMIT', statusCode: 402 }); });
+        expect((await app.inject('/')).json()).toMatchObject({ status_code: 402, error: { message: 'Your plan allows 3 projects' } });
+    });
+
+    it('hono 5: HTTPException and the middleware that throws it', async () => {
+        const app = new Hono();
+        app.onError(createApi().hono.errorHandler(quiet) as never);
+        app.get('/teapot', () => { throw new HTTPException(418, { message: 'Short and stout' }); });
+        app.get('/down', () => { throw new HTTPException(503, { message: 'secret pool' }); });
+        app.get('/auth', bearerAuth({ token: 't' }), (c) => c.text('in'));
+        app.post('/json', validator('json', (value) => value), (c) => c.text('in'));
+        app.post('/limited', bodyLimit({ maxSize: 5 }), async (c) => c.text(await c.req.text()));
+        const send = async (path: string, init?: RequestInit) => app.request(path, init);
+        expect(await (await send('/teapot')).json()).toMatchObject({ status_code: 418, error: { message: 'Short and stout' } });
+        expect(await (await send('/down')).text()).not.toContain('secret');
+        const auth = await send('/auth');
+        expect([auth.status, auth.headers.get('www-authenticate')]).toEqual([401, 'Bearer realm=""']);
+        expect((await send('/json', post('{"a":'))).status).toBe(400);
+        expect((await send('/limited', post('too long'))).status).toBe(413);
+    });
+});
+
+describe('our own response is a proof too', () => {
+    it('fastify 5: the header that a plugin writes before it throws a bare status', async () => {
+        const refusals: Array<[number, Record<string, string>, number]> = [
+            [401, { 'www-authenticate': 'Basic' }, 401], // @fastify/basic-auth
+            [429, { 'retry-after': '7', 'x-ratelimit-remaining': '0' }, 429], // @fastify/rate-limit
+            [403, { 'retry-after': '7', 'ratelimit-remaining': '0' }, 403], // its ban, with the names of the draft
+            [429, { 'retry-after': '7', 'ratelimit-remaining': '97' }, 500], // another limiter, on every answer
+            [404, { 'retry-after': '7', 'www-authenticate': 'Basic' }, 500],
+            [403, {}, 500],
+        ];
+        for (const [statusCode, headers, status] of refusals) {
+            const app = Fastify();
+            app.setErrorHandler(createApi().fastify.errorHandler(quiet));
+            app.get('/', async (_request, reply) => { reply.headers(headers); throw Object.assign(new Error('secret'), { statusCode }); });
+            const res = await app.inject('/');
+            expect(res.statusCode, JSON.stringify([statusCode, headers])).toBe(status);
+            expect(res.payload).not.toContain('secret');
+        }
+    });
+
+    it('fastify 5: a rate limiter, by the header it set, whose delay is kept', async () => {
+        const app = Fastify();
+        app.setErrorHandler(createApi().fastify.errorHandler(quiet));
+        app.get('/bare', async (_request, reply) => {
+            reply.header('retry-after', 7);
+            throw Object.assign(new Error('secret'), { statusCode: 429 });
+        });
+        app.get('/kit', async (_request, reply) => { reply.header('retry-after', 7); throw HttpError.tooManyRequests('Slow down'); });
+        app.get('/kit-own', async (_request, reply) => { reply.header('retry-after', 7); throw HttpError.tooManyRequests('Slow down', 9); });
+        for (const [url, delay] of [['/bare', 7], ['/kit', 7], ['/kit-own', 9]] as const) {
+            const res = await app.inject(url);
+            expect([res.statusCode, res.headers['retry-after'], res.json().retry_after], url).toEqual([429, String(delay), delay]);
+            expect(res.payload).not.toContain('secret');
+        }
+    });
+
+    it.each([['express 4', express4], ['express 5', express]])('%s: the status set before failing, not the text of the error', async (_name, create) => {
+        const app = create();
+        app.get('/', (_req, res) => { res.status(403); throw new Error('secret'); });
+        app.get('/down', (_req, res) => { res.status(503); throw new Error('secret'); });
+        app.get('/declared', (_req, res) => { res.status(404); throw createError(409, 'Taken'); });
+        app.use(createApi().express.errorHandler(quiet));
+        const send = await serve(app);
+        const res = await send('/');
+        expect(res.status).toBe(403);
+        expect(res.text).not.toContain('secret');
+        expect((await send('/down')).headers.get('retry-after')).toBeNull(); // no delay is made up
+        expect((await send('/declared')).status).toBe(409); // what an error declares comes first
+    });
+
+    it('fastify 5: but not the status that Fastify itself copies there for a diagnostics subscriber, such as Sentry', async () => {
+        const subscriber = () => undefined;
+        diagnostics.subscribe('tracing:fastify.request.handler:error', subscriber);
+        onTestFinished(() => { diagnostics.unsubscribe('tracing:fastify.request.handler:error', subscriber); });
+        const app = Fastify();
+        app.setErrorHandler(createApi().fastify.errorHandler(quiet));
+        const fails: Record<string, [object, number]> = {
+            '/sdk': [{ statusCode: 401 }, 500],
+            '/sdk-status': [{ status: 401 }, 500],
+            '/sdk-both': [{ status: 400, statusCode: '404' }, 500], // the error of Supabase Storage
+            '/refused': [{ code: 'ECONNREFUSED' }, 502],
+            '/bug': [{}, 500],
+            '/ours': [{ statusCode: 401 }, 409],
+        };
+        for (const [url, [members]] of Object.entries(fails)) {
+            app.get(url, async (_request, reply) => {
+                if (url === '/ours') reply.code(409);
+                throw Object.assign(new Error('secret'), members);
+            });
+        }
+        for (const [url, [, status]] of Object.entries(fails)) expect((await app.inject(url)).statusCode, url).toBe(status);
+    });
+});
+
+describe('a client that hangs up is a 400, not our 502', () => {
+    /** Sends half a request and leaves. The result is what onError was told. */
+    const hangUp = async (port: number, seen: HttpError[]): Promise<HttpError | undefined> => {
+        const socket = net.connect(port, '127.0.0.1');
+        socket.write('POST / HTTP/1.1\r\nHost: a\r\nContent-Type: text/x\r\nContent-Length: 500\r\n\r\nhalf');
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        socket.destroy();
+        await vi.waitFor(() => { expect(seen).toHaveLength(1); });
+        return seen[0];
+    };
+    const drain = async (body: AsyncIterable<unknown>) => { for await (const _chunk of body) { /* only wait for the end */ } };
+
+    it.each([['express 4', express4], ['express 5', express]])('%s: while its body is read', async (_name, create) => {
+        const seen: HttpError[] = [];
+        const { express: adapter } = createApi();
+        const app = create();
+        app.post('/', adapter.asyncHandler(((req: Request) => drain(req)) as never) as never);
+        app.use(adapter.errorHandler({ onError: (err) => { seen.push(err); } }));
+        expect(await hangUp(await listen(app), seen)).toMatchObject({ code: 400 });
+    });
+
+    it('koa 3: while its body is read', async () => {
+        const seen: HttpError[] = [];
+        const app = new Koa();
+        app.silent = true;
+        app.use(createApi().koa.errorHandler({ onError: (err) => { seen.push(err); } }));
+        app.use((ctx) => drain(ctx.req));
+        expect(await hangUp(await listen(app.callback()), seen)).toMatchObject({ code: 400 });
+    });
+
+    it('fastify 5: while an upstream call is waiting, cancelled with request.signal', async () => {
+        const upstream = await listen(() => {});
+        const seen: HttpError[] = [];
+        const app = Fastify();
+        app.setErrorHandler(createApi().fastify.errorHandler({ onError: (err) => { seen.push(err); } }));
+        app.addContentTypeParser('text/x', (_request, payload, done) => { done(null, payload); });
+        app.post('/', async (request) => { await fetch(`http://127.0.0.1:${upstream}`, { signal: request.signal }); });
+        await app.ready();
+        expect(await hangUp(await listen((req, res) => app.routing(req, res)), seen)).toMatchObject({ code: 400 });
+    });
+
+    it('hono 5: a call cancelled with the signal of the request, which is nothing to log', async () => {
+        const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const app = new Hono();
+        app.onError(createApi().hono.errorHandler() as never);
+        app.get('/', (c) => { c.req.raw.signal.throwIfAborted(); return c.text('still there'); });
+        expect((await app.request(new Request('http://localhost/', { signal: AbortSignal.abort() }))).status).toBe(400);
+        expect(log).not.toHaveBeenCalled();
+        log.mockRestore();
     });
 });

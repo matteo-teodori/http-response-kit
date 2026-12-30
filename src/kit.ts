@@ -342,8 +342,9 @@ export class ResponseKit {
 
         // Include retry-after (seconds) in the body. A `Date` retryAfter is
         // carried by the `Retry-After` header only (see HttpError.getHeaders).
-        if (typeof error.retryAfter === 'number') {
-            response.retry_after = error.retryAfter;
+        const retryAfter = config.retryAfter ?? error.retryAfter;
+        if (typeof retryAfter === 'number') {
+            response.retry_after = retryAfter;
         }
 
         // Include metadata only when the error is exposable (may contain internals)

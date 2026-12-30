@@ -102,6 +102,11 @@ export function parseRetryAfter(value: unknown): number | Date | undefined {
     return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
+/** A delay as the header carries it. @internal */
+export function formatRetryAfter(delay: number | Date): string {
+    return delay instanceof Date ? delay.toUTCString() : String(delay);
+}
+
 const isRetryAfter = ([name]: [string, string]): boolean => name.toLowerCase() === 'retry-after';
 
 /** `instanceof` misses the errors of another realm, and Jest runs each test file in one. @internal */
@@ -318,7 +323,7 @@ export class HttpError extends Error {
         const others = Object.entries(this.headers ?? {}).filter((header) => !isRetryAfter(header));
         return {
             ...Object.fromEntries(others),
-            'Retry-After': this.retryAfter instanceof Date ? this.retryAfter.toUTCString() : String(this.retryAfter),
+            'Retry-After': formatRetryAfter(this.retryAfter),
         };
     }
 
