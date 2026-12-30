@@ -6,6 +6,7 @@
 import type { HttpErrorOptions, ProblemDetails, ProblemOptions, ValidationIssue } from '../types';
 import { type HttpClientErrorCode, type HttpServerErrorCode } from '../constants/status-codes';
 import { getErrorDefinition } from '../constants/error-definitions';
+import { adoptError, declaredStatus, type ForeignError } from './own-status';
 import { mapSystemError } from './system-errors';
 
 /**
@@ -93,8 +94,8 @@ export function parseRetryAfter(value: unknown): number | Date | undefined {
 
 const isRetryAfter = ([name]: [string, string]): boolean => name.toLowerCase() === 'retry-after';
 
-/** `instanceof` misses the errors of another realm, and Jest runs each test file in one. */
-function isError(value: unknown): value is Error {
+/** `instanceof` misses the errors of another realm, and Jest runs each test file in one. @internal */
+export function isError(value: unknown): value is Error {
     return value instanceof Error || Object.prototype.toString.call(value) === '[object Error]';
 }
 
@@ -597,6 +598,10 @@ export class HttpError extends Error {
      * connection strings...) are never sent to clients. The original message
      * and cause are preserved on the instance for logging.
      *
+     * An error's own status is believed when its maker declared it client-facing
+     * with a boolean `expose`, as http-errors does. A bare `status` proves nothing:
+     * the SDK of an upstream puts there the answer that WE got.
+     *
      * System/socket errors (ECONNREFUSED, ETIMEDOUT, undici fetch codes...)
      * are automatically mapped to the semantically correct 502/503/504 -
      * including codes buried in the `cause` chain (e.g. Node's
@@ -613,11 +618,14 @@ export class HttpError extends Error {
             );
         }
 
-        // Recognized system/socket errors win over the generic fallback:
+        // An error that declares itself client-facing keeps its status, even when it also has a
+        // socket code: raw-body's 400 `ECONNABORTED` is our client hanging up, not an upstream.
+        // Recognized system/socket errors come next and win over the generic fallback:
         // they carry more precise gateway semantics (502/503/504).
-        const systemError = mapSystemError(error);
-        if (systemError !== undefined) {
-            return systemError;
+        const status = declaredStatus(error);
+        const known = status !== undefined ? adoptError(error as ForeignError, status) : mapSystemError(error);
+        if (known !== undefined) {
+            return known;
         }
 
         // A plain object thrown by an SDK is not a message written for our client, even on a 4xx.
