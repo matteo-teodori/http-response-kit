@@ -8,8 +8,11 @@
  * import Fastify from 'fastify';
  * import { fastifyErrorHandler, fastifyNotFoundHandler } from 'http-response-kit/fastify';
  *
- * const app = Fastify();
- * app.setErrorHandler(fastifyErrorHandler());
+ * const handler = fastifyErrorHandler();
+ * // A URL that is malformed, or whose parameter is too long, is refused before any
+ * // route is chosen: only `frameworkErrors` sees that.
+ * const app = Fastify({ frameworkErrors: handler });
+ * app.setErrorHandler(handler);
  * app.setNotFoundHandler(fastifyNotFoundHandler());
  * ```
  *
@@ -18,6 +21,7 @@
 
 import { HttpError } from '../errors/HttpError';
 import { claimedStatus, type ForeignError } from '../errors/own-status';
+import { limitIssues, MAX_VALIDATION_ERRORS } from '../errors/validation';
 import { buildErrorPayload, extractRequestId, routeNotFound, type AdapterOptions } from './shared';
 
 /** Minimal structural view of a Fastify request */
@@ -38,14 +42,67 @@ export interface FastifyLikeReply {
     getHeader?(name: string): unknown;
     header(name: string, value: string): FastifyLikeReply;
     removeHeader?(name: string): unknown;
-    send(body: unknown): unknown;
+    serializer?(serialize: (body: any) => string): unknown;
+    send(body: any): unknown;
 }
 
-/** Shape of Fastify AJV validation errors */
-interface FastifyValidationError {
-    validation?: Array<{ instancePath?: string; message?: string; keyword?: string }>;
-    statusCode?: number;
+/** One issue of a failed validation, as AJV and TypeBox describe it or as Zod and Standard Schema do */
+interface SchemaIssue {
+    instancePath?: string;
+    path?: string | ReadonlyArray<PropertyKey | { key: PropertyKey }>;
+    params?: { missingProperty?: unknown; additionalProperty?: unknown };
     message?: string;
+    keyword?: string;
+    code?: string;
+}
+
+/** Where the issue is: `items.0.qty`, or `(body)` when it is about the whole of that part of the request */
+function fieldOf({ instancePath = '', path = instancePath, params }: SchemaIssue, part: string): string {
+    const steps = typeof path === 'string'
+        ? path.split('/').map((step) => step.replaceAll('~1', '/').replaceAll('~0', '~')) // a JSON pointer
+        : path.map((step) => String(typeof step === 'object' ? step.key : step));
+    // AJV points at the object, not at the property that is missing or that should not be there.
+    steps.push(String(params?.missingProperty ?? params?.additionalProperty ?? ''));
+    return steps.filter((step) => step !== '').join('.') || `(${part})`;
+}
+
+/**
+ * The issues of a request that does not match its schema, or `undefined` for any other error.
+ * AJV and the type providers list them in `validation`. A validator wired by hand gives an
+ * error of its own, on which Fastify only marks the part of the request (`validationContext`).
+ * It marks whatever comes out of a validator, a bug or a database that is down included: that
+ * error must also say what it is.
+ */
+function issuesOf({ name, message, validation, validationContext, issues, errors }: ForeignError): SchemaIssue[] | undefined {
+    if (Array.isArray(validation)) return validation;
+    if (typeof validationContext !== 'string') return undefined;
+    if (Array.isArray(issues)) return issues; // Zod, Valibot
+    if (validation === true && Array.isArray(errors)) return errors; // AJV, for a schema with `$async`
+    // Joi, Yup, Superstruct
+    return /^(Validation|Struct)Error$/.test(String(name)) ? [{ message: String(message) }] : undefined;
+}
+
+/** The structured error for a request that does not match its schema, or `undefined` for any other error */
+function validationError(error: unknown, options: AdapterOptions): HttpError | undefined {
+    // An HttpError is a choice of the application, made in `schemaErrorFormatter` for instance.
+    const found = HttpError.isHttpError(error) ? undefined : issuesOf(Object(error) as ForeignError);
+    if (found === undefined) {
+        return undefined;
+    }
+
+    const { message, validation, validationContext } = error as ForeignError;
+    // Cut before converting: there can be half a million of them.
+    const max = options.maxValidationErrors ?? options.kit?.getConfig().maxValidationErrors ?? MAX_VALIDATION_ERRORS;
+    const part = typeof validationContext === 'string' ? validationContext : 'body';
+    const errors = found.slice(0, max).map((issue) => ({
+        field: fieldOf(issue, part),
+        message: issue.message ?? 'Invalid value',
+        code: issue.keyword ?? issue.code,
+    }));
+    // Of several issues Fastify glues the texts together, which the specification forbids
+    // (section 6) and which can weigh megabytes. Of one, its sentence says more than ours.
+    const sentence = Array.isArray(validation) && found.length === 1 && typeof message === 'string' ? message : undefined;
+    return HttpError.validation(limitIssues(errors, max, found.length), sentence, options.validationStatus ?? 422);
 }
 
 /** The status that our reply already has for this error, if somebody chose it */
@@ -77,11 +134,13 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         status: (foreign) => statusOf(reply, foreign),
         getHeader: (name) => reply.getHeader?.(name),
         removeHeader: (name) => reply.removeHeader?.(name),
-        // The name that @fastify/error gives, for an application too. Not the code (`FST_...`): the JSON
-        // error of another Fastify service, copied onto an Error, has it. The rest is how Fastify's
-        // documentation tells a content type parser to report a bad body.
-        isNative: ({ name, status, statusCode }) =>
-            /^Fastify/.test(String(name)) || (name === 'SyntaxError' && statusCode === 400 && status === undefined),
+        // Named by @fastify/error, which Fastify, its plugins and applications use, or by a plugin itself
+        // (`FastifyCompressError`). Not the code: the JSON error of another Fastify service, copied onto an
+        // Error, has it. The rest is how Fastify's documentation tells a content type parser to report a
+        // bad body, unless a validator threw it.
+        isNative: ({ name, status, statusCode, validationContext }) =>
+            /^Fastify/.test(String(name)) ||
+            (name === 'SyntaxError' && statusCode === 400 && status === undefined && validationContext === undefined),
         log: (err) => request.log?.error({ err }, err.message),
     }, options);
 
@@ -90,36 +149,28 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
     for (const [name, value] of Object.entries(payload.headers)) {
         reply.header(name, value);
     }
+    // Otherwise Fastify applies the ROUTE's response schema to our answer: where a 404 is
+    // documented as `{ message }` it would leave as `{}`, and with Zod as Fastify's own 500.
+    reply.serializer?.((body) => (typeof body === 'string' ? body : JSON.stringify(body)));
     reply.send(payload.body);
 }
 
 /**
- * Fastify error handler. Converts every error (including Fastify's AJV
- * validation errors, mapped to structured `error.errors`) into a consistent
- * JSON (or RFC 9457) body.
+ * Fastify error handler. Converts every error into a consistent JSON (or RFC 9457)
+ * body. Requests that do not match their schema get structured `error.errors`, with
+ * the same 422 as `HttpError.validation()`; `validationStatus: 400` gives the
+ * traditional Bad Request. The errors of Fastify, of its plugins and of @fastify/error
+ * keep their status.
  */
 export function fastifyErrorHandler(options: AdapterOptions = {}) {
     return (error: unknown, request: FastifyLikeRequest, reply: FastifyLikeReply): void => {
-        let normalized: unknown = error;
-
-        // Map Fastify/AJV schema validation errors to structured validation issues.
-        // Default to 422 (same as HttpError.validation) so schema failures and
-        // hand-thrown validation errors never disagree on status; override with
-        // `validationStatus: 400` for the traditional Bad Request.
-        const maybeValidation = error as FastifyValidationError;
-        if (!HttpError.isHttpError(error) && Array.isArray(maybeValidation?.validation)) {
-            normalized = HttpError.validation(
-                maybeValidation.validation.map((issue) => ({
-                    field: (issue.instancePath ?? '').replace(/^\//, '').replaceAll('/', '.') || '(body)',
-                    message: issue.message ?? 'Invalid value',
-                    code: issue.keyword,
-                })),
-                maybeValidation.message ?? 'Validation failed',
-                options.validationStatus ?? 422
-            );
+        let known: unknown = error;
+        try {
+            known = validationError(error, options) ?? error;
+        } catch {
+            // An error that cannot be read: `answer` copes with it.
         }
-
-        answer(normalized, request, reply, options);
+        answer(known, request, reply, options);
     };
 }
 

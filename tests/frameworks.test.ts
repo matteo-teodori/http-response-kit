@@ -8,7 +8,7 @@ import diagnostics from 'node:diagnostics_channel';
 import net from 'node:net';
 import express from 'express';
 import createError from 'http-errors';
-import Fastify from 'fastify';
+import Fastify, { type FastifyServerOptions } from 'fastify';
 import { Hono } from 'hono';
 import { bearerAuth } from 'hono/bearer-auth';
 import { bodyLimit } from 'hono/body-limit';
@@ -16,7 +16,7 @@ import { HTTPException } from 'hono/http-exception';
 import { requestId } from 'hono/request-id';
 import { validator } from 'hono/validator';
 import Koa from 'koa';
-import { createApi } from '../src/api';
+import { createApi, type BoundAdapterOptions } from '../src/api';
 import { HttpError } from '../src/errors/HttpError';
 import { believed, refused, refusedJson } from './support/foreign-errors';
 import { express4, frameworks, Koa2, listen, read, serve, type Setup } from './support/frameworks';
@@ -440,6 +440,165 @@ describe('our own response is a proof too', () => {
             });
         }
         for (const [url, [, status]] of Object.entries(fails)) expect((await app.inject(url)).statusCode, url).toBe(status);
+    });
+});
+
+describe('fastify 5: requests that do not match their schema', () => {
+    const start = (options: FastifyServerOptions = {}, config: BoundAdapterOptions = quiet) => {
+        const { fastify: adapter } = createApi({ includeTimestamp: false });
+        const handler = adapter.errorHandler(config);
+        const app = Fastify({ ajv: { customOptions: { allErrors: true } }, frameworkErrors: handler, ...options });
+        app.setErrorHandler(handler);
+        return app;
+    };
+    type App = ReturnType<typeof start>;
+    const errorOf = async (app: App, url: string, payload?: unknown) => {
+        const res = await app.inject({ method: payload === undefined ? 'GET' : 'POST', url, payload: payload as object });
+        expect(res.statusCode).toBe(422);
+        return res.json().error;
+    };
+    const fields = (error: { errors: Array<{ field: string }> }) => error.errors.map(({ field }) => field).sort();
+
+    it('names the property that is missing or should not be there, and the part of the request', async () => {
+        const app = start();
+        const item = { type: 'object', properties: { qty: { type: 'integer' } }, additionalProperties: false };
+        const body = { type: 'object', required: ['email'], properties: { 'a/b~c': { type: 'integer' }, items: { type: 'array', items: item } } };
+        app.post('/', { schema: { body } }, async () => ({}));
+        app.get('/', { schema: { querystring: { type: 'object', required: ['page'] } } }, async () => ({}));
+        app.get('/own', { schema: { querystring: { type: 'object', minProperties: 1 } } }, async () => ({}));
+        const strict = start({ ajv: { customOptions: { allErrors: true, removeAdditional: false } } });
+        strict.post('/', { schema: { body } }, async () => ({}));
+        expect(fields(await errorOf(app, '/', { 'a/b~c': 'x' }))).toEqual(['a/b~c', 'email']);
+        expect(fields(await errorOf(strict, '/', { email: 'a', items: [{ qty: 'x', extra: 1 }] }))).toEqual(['items.0.extra', 'items.0.qty']);
+        expect(fields(await errorOf(app, '/'))).toEqual(['page']);
+        expect(fields(await errorOf(app, '/own'))).toEqual(['(querystring)']);
+        expect(fields(await errorOf(app, '/', []))).toEqual(['(body)']);
+    });
+
+    it("keeps the validator's sentence for one issue, and never glues several together", async () => {
+        const app = start();
+        app.post('/', { schema: { body: { type: 'object', required: ['a', 'b'] } } }, async () => ({}));
+        expect((await errorOf(app, '/', { a: 1 })).message).toBe("body must have required property 'b'");
+        expect((await errorOf(app, '/', {})).message).toBe('Validation failed');
+    });
+
+    it('bounds the list, for the log too, without losing the count', async () => {
+        const seen: HttpError[] = [];
+        const app = start({}, { onError: (err) => { seen.push(err); } });
+        app.post('/', { schema: { body: { type: 'array', items: { type: 'object' } } } }, async () => ({}));
+        const { errors, message } = await errorOf(app, '/', Array(50_000).fill(1));
+        expect(message).toBe('Validation failed');
+        expect(errors).toHaveLength(1000);
+        expect(errors.at(-1)).toEqual({ field: '(body)', message: '49001 more issues not shown', code: 'issues_truncated' });
+        expect(seen[0]!.validationErrors).toHaveLength(1000);
+    });
+
+    it('bounds it with the limit of the kit, also when that is higher', async () => {
+        const app = Fastify({ ajv: { customOptions: { allErrors: true } } });
+        app.setErrorHandler(createApi({ maxValidationErrors: 1500 }).fastify.errorHandler(quiet));
+        app.post('/', { schema: { body: { type: 'array', items: { type: 'object' } } } }, async () => ({}));
+        expect((await errorOf(app, '/', Array(1200).fill(1))).errors).toHaveLength(1200);
+    });
+
+    it('understands a validator wired by hand: by its issues, or by the name of its error', async () => {
+        const named = (name: string, message: string) => Object.assign(new Error(message), { name });
+        const validators: Record<string, () => unknown> = {
+            '/zod': () => Object.assign(new Error('[{"a": "JSON text"}]'), { issues: [{ path: ['items', 0, 'qty'], message: 'Too small', code: 'too_small' }] }),
+            '/valibot': () => Object.assign(new Error('Wrong type'), { issues: [{ path: [{ key: 'items' }, { key: 0 }], message: 'Wrong type' }] }),
+            '/typebox': () => [{ path: '/items/0', message: 'Expected number' }],
+            '/joi': () => named('ValidationError', '"email" is required'),
+            '/superstruct': () => named('StructError', 'Expected a string'),
+            '/own': () => HttpError.validation([{ field: 'email', message: 'Taken' }]),
+        };
+        const app = start();
+        for (const [url, fail] of Object.entries(validators)) {
+            app.post(url, { schema: { body: {} }, validatorCompiler: () => () => ({ error: fail() }) as never }, async () => ({}));
+        }
+        expect(await errorOf(app, '/zod', {})).toMatchObject({ message: 'Validation failed', errors: [{ field: 'items.0.qty', message: 'Too small', code: 'too_small' }] });
+        expect((await errorOf(app, '/valibot', {})).errors).toEqual([{ field: 'items.0', message: 'Wrong type' }]);
+        expect((await errorOf(app, '/typebox', {})).errors).toEqual([{ field: 'items.0', message: 'Expected number' }]);
+        expect((await errorOf(app, '/joi', {})).errors).toEqual([{ field: '(body)', message: '"email" is required' }]);
+        expect((await errorOf(app, '/superstruct', {})).errors).toEqual([{ field: '(body)', message: 'Expected a string' }]);
+        expect((await errorOf(app, '/own', {})).errors).toEqual([{ field: 'email', message: 'Taken' }]);
+    });
+
+    it('understands AJV for a schema with $async, which rejects', async () => {
+        const app = start();
+        app.post('/', { schema: { body: { $async: true, type: 'object', required: ['email'] } } }, async () => ({}));
+        expect(fields(await errorOf(app, '/', {}))).toEqual(['email']);
+    });
+
+    it('does not take for an invalid request what breaks inside a validator', async () => {
+        const broken: Record<string, [() => unknown, number]> = {
+            '/bug': [() => { throw new TypeError('secret is undefined'); }, 500],
+            '/caught': [() => ({ error: new SyntaxError('secret is not valid JSON') }), 500],
+            '/down': [async () => { throw Object.assign(new Error('connect ECONNREFUSED secret'), { code: 'ECONNREFUSED' }); }, 502],
+        };
+        const onError = vi.fn();
+        const app = start({}, { onError });
+        for (const [url, [validate]] of Object.entries(broken)) {
+            app.post(url, { schema: { body: {} }, validatorCompiler: () => validate as never }, async () => ({}));
+        }
+        for (const [url, [, status]] of Object.entries(broken)) {
+            const res = await app.inject({ method: 'POST', url, payload: {} });
+            expect(res.statusCode, url).toBe(status);
+            expect(res.payload).not.toContain('secret');
+            expect(onError.mock.lastCall![0]).toMatchObject({ code: status, message: expect.stringContaining('secret') });
+        }
+    });
+
+    it('does not take for an invalid request the answer of an upstream that the handler validates', async () => {
+        const app = start();
+        app.get('/', async () => { throw Object.assign(new Error('secret'), { issues: [{ path: ['secret'], message: 'secret' }] }); });
+        const res = await app.inject('/');
+        expect(res.statusCode).toBe(500);
+        expect(res.payload).not.toContain('secret');
+    });
+
+    it('sends the HttpError that a schemaErrorFormatter makes as it is', async () => {
+        const app = start({ schemaErrorFormatter: () => new HttpError(400, { message: 'Check the form', errorCode: 'SIGNUP', headers: { 'X-Form': 'signup' } }) });
+        app.post('/', { schema: { body: { type: 'object', required: ['email'] } } }, async () => ({}));
+        const res = await app.inject({ method: 'POST', url: '/', payload: {} });
+        expect(res).toMatchObject({ statusCode: 400, headers: { 'x-form': 'signup' } });
+        expect(res.json().error).toMatchObject({ message: 'Check the form', code: 'SIGNUP' });
+    });
+
+    it('frameworkErrors: a URL that no route sees gets the same answer', async () => {
+        const app = start();
+        app.get('/items/:id', async () => ({}));
+        for (const [url, status, type] of [['/items/%zz', 400, 'bad_request'], [`/items/${'x'.repeat(200)}`, 414, 'uri_too_long']] as const) {
+            expect((await app.inject(url)).json(), url).toMatchObject({ success: false, status_code: status, error: { type } });
+        }
+    });
+});
+
+describe("fastify 5: our answers do not pass through the route's own response schema", () => {
+    const expected = { success: false, status_code: 404, error: { message: 'No such order', code: 'NO_ORDER' } };
+    const notFound = async () => { throw new HttpError(404, { message: 'No such order', errorCode: 'NO_ORDER' }); };
+
+    it.each([
+        ['of another shape', undefined],
+        // What the Zod type provider does: it refuses a body that does not match.
+        ['with a compiler that validates', () => () => { throw new Error('does not match'); }],
+    ])('%s', async (_label, serializerCompiler) => {
+        const app = Fastify();
+        app.setErrorHandler(createApi().fastify.errorHandler(quiet));
+        app.get('/', {
+            schema: { response: { 404: { type: 'object', properties: { message: { type: 'string' } } } } },
+            ...(serializerCompiler && { serializerCompiler }),
+            preSerialization: async (_request, _reply, payload) => ({ ...(payload as object), hooked: true }),
+        }, notFound);
+        const res = await app.inject('/');
+        expect(res.statusCode).toBe(404);
+        expect(res.json()).toMatchObject({ ...expected, hooked: true }); // hooks still run
+    });
+
+    it('a transformer that serializes the body itself is not serialized twice', async () => {
+        const app = Fastify();
+        const { fastify: adapter } = createApi({ responseTransformer: (r) => JSON.stringify(r) as never });
+        app.setErrorHandler(adapter.errorHandler(quiet));
+        app.get('/', notFound);
+        expect((await app.inject('/')).json()).toMatchObject(expected);
     });
 });
 
