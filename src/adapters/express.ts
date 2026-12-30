@@ -98,7 +98,9 @@ export function asyncHandler(handler: ExpressAsyncHandler): ExpressAsyncHandler 
     return (req, res, next) => {
         Promise.resolve()
             .then(() => handler(req, res, next))
-            .catch(next);
+            // To Express `next()` without an error means "carry on": a guard that rejects with
+            // nothing would let the request through. Express 5 makes the same substitution.
+            .catch((err: unknown) => next(err || new Error('Rejected without a reason')));
     };
 }
 

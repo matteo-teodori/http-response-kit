@@ -115,6 +115,13 @@ describe('Express adapter', () => {
         expect(next.mock.calls[0]![0].code).toBe(400);
     });
 
+    it.each([undefined, null, ''])('asyncHandler never lets a request through: a guard rejecting with %j is an error', async (reason) => {
+        const next = vi.fn();
+        asyncHandler(() => Promise.reject(reason))({ headers: {} }, mockExpressRes(), next);
+        await new Promise((r) => setImmediate(r));
+        expect(next).toHaveBeenCalledExactlyOnceWith(expect.any(Error));
+    });
+
     it('asyncHandler passes through a resolved handler without calling next()', async () => {
         const next = vi.fn();
         const res = mockExpressRes();
