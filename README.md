@@ -383,11 +383,11 @@ createResponseKit({
 });
 ```
 
-Hooks are resilient: if `messageResolver`, `metadataSanitizer`,
-`responseTransformer` or `requestIdProvider` throws, the kit falls back to safe
-defaults (a throwing hook never turns a 404 into a 500) and reports via
-`onHookError`. The same goes for an adapter's `onError` that throws or rejects: without
-`onHookError` it goes to `console.error`.
+Hooks are synchronous and resilient: if `messageResolver`, `metadataSanitizer`,
+`responseTransformer` or `requestIdProvider` throws or returns something unusable, a
+promise included, the kit falls back to safe defaults (a failing hook never turns a
+404 into a 500) and reports via `onHookError`. The same goes for an adapter's
+`onError` that throws or rejects: without `onHookError` it goes to `console.error`.
 
 `responseTransformer` receives a copy of the plain objects and arrays in the
 response. Class instances (dates, ORM entities) are your own objects, not copies:

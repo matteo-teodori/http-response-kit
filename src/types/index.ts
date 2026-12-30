@@ -175,11 +175,15 @@ export interface KitConfig {
     /**
      * Message resolver hook (i18n / localization).
      * Return a string to override the outgoing message, or undefined to keep it.
+     *
+     * What you return is sent as it is, for 5xx too, while `error.message` is the
+     * original text: never fall back to it unless `error.expose` is true.
      */
     messageResolver?: (error: HttpErrorLike) => string | undefined;
     /**
-     * Sanitizer applied to metadata before serialization
-     * (strip PII, secrets, internal fields...).
+     * Sanitizer applied to the metadata of ERRORS before serialization
+     * (strip PII, secrets, internal fields...). The metadata of `success()`,
+     * `additionalFields` and validation issues do not pass through it.
      */
     metadataSanitizer?: (metadata: Record<string, unknown>) => Record<string, unknown>;
     /**
@@ -196,7 +200,8 @@ export interface KitConfig {
     requestIdProvider?: () => string | undefined;
     /**
      * Notified when a user hook (`messageResolver`, `metadataSanitizer`,
-     * `responseTransformer`, `requestIdProvider`) throws, or when an adapter's
+     * `responseTransformer`, `requestIdProvider`) throws or returns something
+     * unusable, a promise included (hooks are synchronous), and when an adapter's
      * `onError` throws or rejects (which goes to `console.error` if this one is not
      * set). The kit always falls back to safe default behavior; this hook only
      * surfaces the failure for logging. Its own failures are swallowed.
@@ -215,6 +220,8 @@ export interface HttpErrorLike {
     message: string;
     errorCode?: string;
     metadata?: Record<string, unknown>;
+    /** Whether `message` may be sent to clients */
+    expose?: boolean;
 }
 
 // ============================================================================

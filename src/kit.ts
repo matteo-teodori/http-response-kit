@@ -22,7 +22,7 @@ import type {
 import { HttpError } from './errors/HttpError';
 import { getSuccessDefinition } from './constants/success-definitions';
 import { HttpSuccessCode, HttpRedirectCode } from './constants/status-codes';
-import { clonePlain } from './clone';
+import { clonePlain, shownMembers } from './clone';
 
 /** Convert a snake_case key to camelCase */
 function snakeToCamel(key: string): string {
@@ -38,6 +38,18 @@ function clampInt(value: unknown, min: number): number {
     const n = typeof value === 'string' || typeof value === 'bigint' ? Number(value) : value;
     return typeof n === 'number' && Number.isFinite(n) ? Math.max(min, Math.floor(n)) : min;
 }
+
+// What each hook may return, checked at run time: JavaScript and `any` get past the types.
+const isPromise = (value: unknown): boolean => typeof (value as PromiseLike<unknown> | null | undefined)?.then === 'function';
+const isOptionalText = (value: unknown): value is string | null | undefined =>
+    value === undefined || value === null || typeof value === 'string';
+const isOptionalId = (value: unknown): value is string | number | null | undefined =>
+    isOptionalText(value) || typeof value === 'number';
+const isObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !isPromise(value);
+const isAnything = (_value: unknown): _value is unknown => true;
+/** Anything but nothing: a transformer may unwrap the envelope and return an array or a string. */
+const isResponse = (value: unknown): value is Record<string, unknown> => value !== undefined && !isPromise(value);
 
 /** Shallow-convert response keys to camelCase (plus pagination metadata) */
 function camelizeResponse<R extends Record<string, unknown>>(response: R): R {
@@ -106,21 +118,32 @@ export class ResponseKit {
     }
 
     private finalize<R extends Record<string, unknown>>(response: R): R {
-        let out: R = this.config.casing === 'camel' ? camelizeResponse(response) : response;
+        const pristine: R = this.config.casing === 'camel' ? camelizeResponse(response) : response;
         const transformer = this.config.responseTransformer;
-        if (transformer) {
-            // A throwing user transformer must never corrupt the response shape.
-            // Hand it a DEEP clone so an in-place mutation followed by a throw
-            // cannot delete core fields or leak partial data (e.g. overwrite a
-            // sanitized 5xx message, or mutate nested `error`/`data`) into the
-            // fallback: on throw, `out` is still the pristine pre-transform response.
-            try {
-                out = transformer(clonePlain(out)) as R;
-            } catch (err) {
-                this.reportHookError('responseTransformer', err);
-            }
+        if (!transformer) {
+            return pristine;
         }
-        return out;
+        // Hand it a DEEP clone, so that an in-place mutation followed by a failure cannot delete
+        // core fields or overwrite a sanitized 5xx message: the fallback is still pristine.
+        const transformed = this.callHook('responseTransformer', () => transformer(clonePlain(pristine)), isResponse);
+        return (transformed === undefined ? pristine : transformed) as R;
+    }
+
+    /**
+     * Run a user hook. One that throws, or returns what `isValid` refuses, is reported to
+     * `onHookError` and gives `undefined`: the caller falls back to its default. Hooks are
+     * synchronous, so a promise is refused, and observed: its rejection would end the process.
+     */
+    private callHook<T>(hook: string, run: () => unknown, isValid: (value: unknown) => value is T): T | undefined {
+        try {
+            const value = run();
+            if (isValid(value)) return value;
+            Promise.resolve(value).catch((err: unknown) => this.reportHookError(hook, err));
+            throw new TypeError(`${hook} returned ${isPromise(value) ? 'a promise' : value === null ? 'null' : typeof value}`);
+        } catch (err) {
+            this.reportHookError(hook, err);
+            return undefined;
+        }
     }
 
     /** Report a user-hook failure without ever propagating it. */
@@ -135,13 +158,10 @@ export class ResponseKit {
 
     /** The correlation id to use: explicit value first, then the configured provider. */
     private resolveRequestId(explicit: string | undefined): string | undefined {
-        if (explicit !== undefined) return explicit;
-        try {
-            return this.config.requestIdProvider?.();
-        } catch (err) {
-            this.reportHookError('requestIdProvider', err);
-            return undefined;
-        }
+        const provider = this.config.requestIdProvider;
+        if (explicit !== undefined || !provider) return explicit;
+        const id = this.callHook('requestIdProvider', provider, isOptionalId);
+        return id === undefined || id === null ? undefined : String(id);
     }
 
     /**
@@ -151,15 +171,9 @@ export class ResponseKit {
      * > customMessages[code] > generic status description.
      */
     private resolveMessage(error: HttpError, exposed: boolean): string {
-        let resolved: string | undefined;
-        try {
-            resolved = this.config.messageResolver?.(error);
-        } catch (err) {
-            // A throwing i18n/resolver hook must not turn a 404 into a 500:
-            // fall through to the default message resolution.
-            this.reportHookError('messageResolver', err);
-        }
-        if (resolved !== undefined) return resolved;
+        const resolver = this.config.messageResolver;
+        const resolved = resolver && this.callHook('messageResolver', () => resolver(error), isOptionalText);
+        if (typeof resolved === 'string') return resolved;
 
         const customDefault = this.config.customMessages?.[error.code];
         const hasExplicitMessage = error.message !== error.details;
@@ -292,21 +306,9 @@ export class ResponseKit {
         }
 
         // Include metadata only when the error is exposable (may contain internals)
-        if (error.metadata && exposed) {
-            let sanitized: Record<string, unknown> | undefined = error.metadata;
-            if (cfg.metadataSanitizer) {
-                try {
-                    sanitized = cfg.metadataSanitizer(error.metadata);
-                } catch (err) {
-                    // A throwing sanitizer must fail closed: omit metadata rather
-                    // than risk leaking un-sanitized internals.
-                    this.reportHookError('metadataSanitizer', err);
-                    sanitized = undefined;
-                }
-            }
-            if (sanitized && Object.keys(sanitized).length > 0) {
-                response.metadata = sanitized;
-            }
+        const metadata = exposed ? this.sanitized('metadata', () => shownMembers(error.metadata)) : {};
+        if (Object.keys(metadata).length > 0) {
+            response.metadata = metadata;
         }
 
         // Add any additional fields (protecting core structure)
@@ -316,6 +318,16 @@ export class ResponseKit {
         }
 
         return this.finalize(response);
+    }
+
+    /** The data of an error that `read` gives, after the user's sanitizer. */
+    private sanitized(source: string, read: () => Record<string, unknown>): Record<string, unknown> {
+        const data = (this.callHook(source, read, isAnything) ?? {}) as Record<string, unknown>;
+        const sanitizer = this.config.metadataSanitizer;
+        if (!sanitizer || Object.keys(data).length === 0) return data;
+        // It gets a copy: what it deletes in place must stay in the logs. One that fails must fail
+        // closed: nothing, rather than unsanitized data.
+        return this.callHook('metadataSanitizer', () => sanitizer(clonePlain(data)), isObject) ?? {};
     }
 
     /** Format a response from any error (converts to HttpError first) */

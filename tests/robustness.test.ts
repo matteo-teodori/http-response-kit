@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 import vm from 'node:vm';
 import { HttpError } from '../src/errors/HttpError';
 import { createResponseKit } from '../src/kit';
+import type { KitConfig } from '../src/types';
 
 describe('Status code validation (C2)', () => {
     const bad = [NaN, Infinity, -Infinity, null, undefined, '404', 404.5, 0, 99, 999, -1, 200];
@@ -259,5 +260,92 @@ describe('Throwing user hooks are contained (M7)', () => {
             requestIdProvider: () => { throw new Error('provider boom'); },
         });
         expect(kit.ok({ id: 1 }).request_id).toBeUndefined();
+    });
+});
+
+describe('User hooks that return the wrong thing are contained too', () => {
+    const plain = createResponseKit({ includeTimestamp: false });
+    const conflict = () => HttpError.conflict('Taken', { id: 1 });
+    /** The outputs of a kit whose `hook` returns `value`, and what onHookError was told. */
+    const run = (hook: keyof KitConfig, value: unknown) => {
+        const onHookError = vi.fn();
+        const kit = createResponseKit({ includeTimestamp: false, onHookError, [hook]: () => value });
+        return { error: kit.error(conflict()), ok: kit.ok({ id: 1 }), onHookError };
+    };
+
+    it.each([
+        ['messageResolver', {}], ['messageResolver', Promise.resolve('x')],
+        ['requestIdProvider', ['a']], ['requestIdProvider', Promise.resolve('x')],
+        ['responseTransformer', undefined], ['responseTransformer', Promise.resolve({})],
+    ] as Array<[keyof KitConfig, unknown]>)('%s returning %o: the default is used and the failure reported', (hook, value) => {
+        const { error, ok, onHookError } = run(hook, value);
+        expect(error).toEqual(plain.error(conflict()));
+        expect(ok).toEqual(plain.ok({ id: 1 }));
+        expect(onHookError).toHaveBeenCalledWith(hook, expect.any(TypeError));
+    });
+
+    it.each([
+        ['string', 'oops'], ['null', null], ['undefined', undefined], ['a promise', Promise.resolve({})],
+    ])('metadataSanitizer returning %s fails closed', (what, value) => {
+        const { error, onHookError } = run('metadataSanitizer', value);
+        expect(error.metadata).toBeUndefined();
+        expect(onHookError).toHaveBeenCalledWith('metadataSanitizer', new TypeError(`metadataSanitizer returned ${what}`));
+    });
+
+    it('metadata that is not a record, which only JavaScript can give, keeps its shape, also for the sanitizer', () => {
+        const issues = [{ path: 'password', value: 'secret' }];
+        const withoutValues = createResponseKit({
+            metadataSanitizer: (m) => (Array.isArray(m) ? m.map(({ path }) => ({ path })) : m) as never,
+        });
+        const err = (metadata: unknown) => HttpError.badRequest('Invalid', metadata as Record<string, unknown>);
+        expect(withoutValues.error(err(issues)).metadata).toEqual([{ path: 'password' }]);
+        expect(plain.error(err(issues)).metadata).toEqual(issues);
+        expect(plain.error(err('a text')).metadata).toBe('a text');
+        expect(plain.error(err(null)).metadata).toBeUndefined();
+    });
+
+    it('null from messageResolver means "no translation", a numeric id is an id', () => {
+        const { error, onHookError } = run('messageResolver', null);
+        expect(error.error.message).toBe('Taken');
+        expect(onHookError).not.toHaveBeenCalled();
+        expect(run('requestIdProvider', 42).ok.request_id).toBe('42');
+    });
+
+    it('a transformer may still unwrap the envelope, whatever is inside', () => {
+        const unwrap = createResponseKit({ responseTransformer: (r) => r.data as never });
+        for (const data of [[1, 2], 'text', 5, { id: 1 }]) expect(unwrap.ok(data)).toEqual(data);
+    });
+
+    it('a hook that rejects never becomes an unhandled rejection', async () => {
+        const unhandled = vi.fn();
+        process.on('unhandledRejection', unhandled);
+        for (const hook of ['messageResolver', 'metadataSanitizer', 'responseTransformer', 'requestIdProvider'] as const) {
+            run(hook, Promise.reject(new Error('down')));
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+        process.off('unhandledRejection', unhandled);
+        expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it('a sanitizer that deletes in place leaves the error intact for the logs, and toJSON() in charge', () => {
+        const kit = createResponseKit({ metadataSanitizer: (m: any) => { delete m.token; delete m.user?.token; return m; } });
+        const metadata = { token: 'T0K', user: { id: 1, token: 'T0K' } };
+        const err = HttpError.badRequest('bad', structuredClone(metadata));
+        expect(kit.error(err).metadata).toEqual({ user: { id: 1 } });
+        expect(err.metadata).toEqual(metadata);
+
+        class User { id = 1; hash = 'secret'; toJSON() { return { id: this.id }; } }
+        expect(kit.error(HttpError.conflict('Taken', new User() as never)).metadata).toEqual({ id: 1 });
+        class Login { id = 1; token = 'T0K'; }
+        const login = new Login();
+        expect(kit.error(HttpError.badRequest('bad', login as never)).metadata).toEqual({ id: 1 });
+        expect(login.token).toBe('T0K');
+    });
+
+    it('a sanitizer may pick from metadata that is circular', () => {
+        const circular: Record<string, unknown> = { id: 1 };
+        circular.self = circular;
+        const kit = createResponseKit({ metadataSanitizer: (m) => ({ id: m.id }) });
+        expect(kit.error(HttpError.badRequest('bad', circular)).metadata).toEqual({ id: 1 });
     });
 });

@@ -33,3 +33,15 @@ export function clonePlain<T>(value: T, seen = new Map<unknown, unknown>()): T {
     }
     return copy as T;
 }
+
+/**
+ * The members that JSON shows of a record, in a new object. An ORM entity chooses them itself, with
+ * `toJSON()`: a spread of the entity would send the password hash that it hides.
+ * @internal
+ */
+export function shownMembers(record: { toJSON?: unknown } | undefined): Record<string, unknown> {
+    const shown = (typeof record?.toJSON === 'function' ? record.toJSON() : record) as Record<string, unknown> | undefined;
+    // The types refuse an array or a text, but JavaScript callers send them: they stay what they are.
+    if (Array.isArray(shown)) return [...shown] as never;
+    return typeof shown === 'object' ? { ...shown } : shown ?? {};
+}
