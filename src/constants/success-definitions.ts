@@ -9,7 +9,7 @@ import { HttpSuccessCode, HttpRedirectCode, HttpInfoCode } from './status-codes'
 /**
  * Complete definitions for HTTP 2xx Success codes
  */
-export const HttpSuccessDefinitions: Record<number, HttpSuccessInfo> = {
+export const HttpSuccessDefinitions: Readonly<Record<number, Readonly<HttpSuccessInfo>>> = {
     [HttpSuccessCode.OK]: {
         code: 200,
         description: 'The request has succeeded.',
@@ -61,12 +61,13 @@ export const HttpSuccessDefinitions: Record<number, HttpSuccessInfo> = {
     },
 } as const;
 
+Object.values(HttpSuccessDefinitions).forEach((entry) => Object.freeze(entry));
 Object.freeze(HttpSuccessDefinitions);
 
 /**
  * Complete definitions for HTTP 3xx Redirect codes
  */
-export const HttpRedirectDefinitions: Record<number, HttpSuccessInfo> = {
+export const HttpRedirectDefinitions: Readonly<Record<number, Readonly<HttpSuccessInfo>>> = {
     [HttpRedirectCode.MULTIPLE_CHOICES]: {
         code: 300,
         description: 'The request has more than one possible response.',
@@ -108,12 +109,13 @@ export const HttpRedirectDefinitions: Record<number, HttpSuccessInfo> = {
     },
 } as const;
 
+Object.values(HttpRedirectDefinitions).forEach((entry) => Object.freeze(entry));
 Object.freeze(HttpRedirectDefinitions);
 
 /**
  * Complete definitions for HTTP 1xx Informational codes
  */
-export const HttpInfoDefinitions: Record<number, HttpSuccessInfo> = {
+export const HttpInfoDefinitions: Readonly<Record<number, Readonly<HttpSuccessInfo>>> = {
     [HttpInfoCode.CONTINUE]: {
         code: 100,
         description: 'The initial part of a request has been received and has not yet been rejected by the server.',
@@ -135,12 +137,13 @@ export const HttpInfoDefinitions: Record<number, HttpSuccessInfo> = {
     },
 } as const;
 
+Object.values(HttpInfoDefinitions).forEach((entry) => Object.freeze(entry));
 Object.freeze(HttpInfoDefinitions);
 
 /**
  * Get success definition by status code
  */
-export function getSuccessDefinition(code: number): HttpSuccessInfo {
+export function getSuccessDefinition(code: number): Readonly<HttpSuccessInfo> {
     const definedInfo =
         HttpSuccessDefinitions[code] ||
         HttpRedirectDefinitions[code] ||

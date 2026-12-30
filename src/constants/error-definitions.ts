@@ -9,7 +9,7 @@ import { HttpClientErrorCode, HttpServerErrorCode } from './status-codes';
 /**
  * Complete definitions for all HTTP error types (4xx and 5xx)
  */
-export const HttpErrorDefinitions: Record<number, HttpErrorInfo> = {
+export const HttpErrorDefinitions: Readonly<Record<number, Readonly<HttpErrorInfo>>> = {
     // ========================================================================
     // 4xx Client Errors
     // ========================================================================
@@ -309,12 +309,14 @@ export const HttpErrorDefinitions: Record<number, HttpErrorInfo> = {
     },
 } as const;
 
+// The entries too: `getErrorDefinition()` hands them out, and every kit shares them.
+Object.values(HttpErrorDefinitions).forEach((entry) => Object.freeze(entry));
 Object.freeze(HttpErrorDefinitions);
 
 /**
  * Get error definition by status code
  */
-export function getErrorDefinition(code: number): HttpErrorInfo {
+export function getErrorDefinition(code: number): Readonly<HttpErrorInfo> {
     // `Number.isInteger` rejects NaN, Infinity, -Infinity and non-integers in one
     // check — `NaN < 400` and `NaN > 599` are both false, so a bare range check
     // would let NaN through and later crash `res.status(NaN)`.

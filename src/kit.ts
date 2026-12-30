@@ -83,30 +83,28 @@ export function isErrorResponse(response: SuccessResponse | ErrorResponse): resp
  * Create one with {@link createResponseKit}.
  */
 export class ResponseKit {
-    private readonly config: KitConfig;
+    private readonly config: KitConfig = {
+        includeTimestamp: true,
+        format: 'standard',
+        casing: 'snake',
+        exposeServerErrors: false,
+    };
 
     constructor(config: KitConfig = {}) {
-        this.config = {
-            includeTimestamp: true,
-            format: 'standard',
-            casing: 'snake',
-            exposeServerErrors: false,
-            ...config,
-            customMessages: { ...config.customMessages },
-        };
+        this.configure(config);
     }
 
-    /** Merge partial configuration into this instance */
+    /** Merge partial configuration into this instance. An `undefined` member leaves the setting as it is. */
     configure(config: Partial<KitConfig>): void {
-        Object.assign(this.config, {
-            ...config,
+        const given = Object.entries(config).filter(([, value]) => value !== undefined);
+        Object.assign(this.config, Object.fromEntries(given), {
             customMessages: { ...this.config.customMessages, ...config.customMessages },
         });
     }
 
-    /** Snapshot of the current configuration */
+    /** Snapshot of the current configuration: changing it does not change the kit */
     getConfig(): Readonly<KitConfig> {
-        return { ...this.config };
+        return { ...this.config, customMessages: { ...this.config.customMessages } };
     }
 
     /** Whether dev mode is active (stack traces, cause chains) */

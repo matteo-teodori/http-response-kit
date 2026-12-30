@@ -1,6 +1,7 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { build } from 'esbuild';
 import { join } from 'node:path';
+import { HttpErrorDefinitions, HttpInfoDefinitions, HttpRedirectDefinitions, HttpSuccessDefinitions } from '../src';
 import { createResponseKit } from '../src/kit';
 import { HttpError } from '../src/errors/HttpError';
 import type { KitConfig } from '../src/types';
@@ -33,6 +34,22 @@ describe('createResponseKit (isolated instances)', () => {
         kit.configure({ casing: 'camel' });
         expect(kit.getConfig().casing).toBe('camel');
         expect(kit.getConfig().includeTimestamp).toBe(false);
+    });
+
+    it('configure() merges customMessages and ignores members that are undefined', () => {
+        const kit = createResponseKit({ includeTimestamp: false, isDevelopment: false, casing: 'camel', customMessages: { 404: 'a' } });
+        kit.configure({ isDevelopment: undefined, casing: undefined, customMessages: { 500: 'b' } });
+        expect(kit.getConfig()).toMatchObject({ isDevelopment: false, casing: 'camel', customMessages: { 404: 'a', 500: 'b' } });
+        expect(createResponseKit({ casing: undefined }).getConfig().casing).toBe('snake');
+    });
+
+    it('nothing handed out can change a kit, or all of them', () => {
+        const kit = createResponseKit({ includeTimestamp: false, customMessages: { 404: 'a' } });
+        kit.getConfig().customMessages![404] = 'changed';
+        expect(kit.error(HttpError.notFound()).error.message).toBe('a');
+        for (const table of [HttpErrorDefinitions, HttpSuccessDefinitions, HttpRedirectDefinitions, HttpInfoDefinitions]) {
+            for (const entry of [table, ...Object.values(table)]) expect(Object.isFrozen(entry)).toBe(true);
+        }
     });
 
     it('should apply camel casing to pagination metadata', () => {
