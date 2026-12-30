@@ -103,7 +103,8 @@
   },
   "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "skills"
   ],
   "scripts": {
     "build": "tsup",
@@ -114,7 +115,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "test:dist": "node --test tests/dist/cjs.test.cjs tests/dist/esm.test.mjs tests/dist/interop.test.mjs",
+    "test:dist": "node --test tests/dist/cjs.test.cjs tests/dist/entries.test.mjs tests/dist/esm.test.mjs tests/dist/interop.test.mjs",
     "check:package": "attw --pack . && publint --strict",
     "ci": "npm run typecheck && npm run lint && npm run test:coverage && npm run build && npm run test:dist && npm run check:package",
     "prepublishOnly": "npm run ci"
