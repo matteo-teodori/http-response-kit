@@ -21,6 +21,14 @@ import { mapSystemError } from './system-errors';
  */
 const HTTP_ERROR_BRAND: unique symbol = Symbol.for('http-response-kit.HttpError');
 
+/** Marks an error whose maker wrote `expose: false`, as opposed to a 5xx that is hidden by default. */
+const HIDDEN_ON_PURPOSE: unique symbol = Symbol.for('http-response-kit.hiddenOnPurpose');
+
+/** Whether a kit's `exposeServerErrors` has to leave this error alone. @internal */
+export function isHiddenOnPurpose(error: HttpError): boolean {
+    return (error as { [HIDDEN_ON_PURPOSE]?: boolean })[HIDDEN_ON_PURPOSE] === true;
+}
+
 /** RFC 9110 forbids CR/LF (and NUL) in header field names and values. */
 function assertSafeHeaders(headers: Record<string, string>): void {
     for (const [name, value] of Object.entries(headers)) {
@@ -242,6 +250,8 @@ export class HttpError extends Error {
         this.metadata = options.metadata;
         this.retryAfter = normalizeRetryAfter(retryAfter);
         this.expose = options.expose ?? errorInfo.code < 500;
+        // Not enumerable: it is not for the logs.
+        Object.defineProperty(this, HIDDEN_ON_PURPOSE, { value: options.expose === false });
         this.errorCode = options.errorCode;
         this.validationErrors = options.validationErrors;
         this.headers = headers;
@@ -342,6 +352,11 @@ export class HttpError extends Error {
         }
         if (options.requestId) {
             problem.request_id = options.requestId;
+        }
+        if (options.includeStack) {
+            problem.stack = this.stack;
+            const causes = this.getCauseChain();
+            if (causes.length > 0) problem.causes = causes;
         }
         if (options.extensions) {
             for (const [key, value] of Object.entries(options.extensions)) {
@@ -630,7 +645,7 @@ export class HttpError extends Error {
 
         // A plain object thrown by an SDK is not a message written for our client, even on a 4xx.
         const isPlainObject = typeof error === 'object' && error !== null && !isError(error);
-        return wrapError(error, fallbackCode, { expose: fallbackCode < 500 && !isPlainObject });
+        return wrapError(error, fallbackCode, { expose: fallbackCode < 500 ? !isPlainObject : undefined });
     }
 
     /**

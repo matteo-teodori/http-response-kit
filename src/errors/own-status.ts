@@ -73,7 +73,8 @@ export function adoptError(error: ForeignError, status: number, headers: unknown
     }
     return wrapError(error, status, {
         message: typeof message === 'string' && message !== '' ? message : undefined,
-        expose: typeof expose === 'boolean' ? expose : undefined,
+        // When it only repeats the default of the status, as in every 5xx of http-errors, nobody chose it.
+        expose: typeof expose === 'boolean' && expose !== (status < 500) ? expose : undefined,
         headers: own,
         retryAfter: parseRetryAfter(own['retry-after']) ?? null,
     });

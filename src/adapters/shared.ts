@@ -89,7 +89,7 @@ export function buildErrorPayload(
             status: error.code,
             headers,
             contentType: PROBLEM_CONTENT_TYPE,
-            body: kit.problem(error, { requestId }),
+            body: kit.problem(error, { requestId, includeStack: options.includeStack }),
             error,
         };
     }

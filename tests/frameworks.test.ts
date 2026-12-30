@@ -32,6 +32,15 @@ describe.each(Object.entries(frameworks))('%s', (_name, start) => {
         expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 500, message: 'secret dsn' }), 'r-2');
     });
 
+    it.each(['standard', 'problem'] as const)('passes includeStack: false on, in the %s format', async (format) => {
+        const send = await start({
+            config: { format, isDevelopment: true },
+            options: { onError: () => undefined, includeStack: false },
+            fail: () => { throw new Error('secret dsn'); },
+        });
+        expect((await send('/fail')).text).not.toContain('secret');
+    });
+
     it.each([
         ['throws', () => { throw new Error('secret log service'); }],
         ['rejects', async () => { throw new Error('secret log service'); }],

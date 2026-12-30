@@ -1,4 +1,5 @@
 import { describe, it, expect, expectTypeOf } from 'vitest';
+import createError from 'http-errors';
 import { HttpError } from '../src/errors/HttpError';
 import { createResponseKit } from '../src/kit';
 import type { ErrorResponse, SuccessResponse, ProblemDetails } from '../src/types';
@@ -37,6 +38,47 @@ describe('Security: expose semantics', () => {
         expect(wrapped.getCauseChain()).toEqual(['Error: mid', 'Error: root']);
         const res = kit.error(wrapped, { includeStack: false });
         expect(JSON.stringify(res)).not.toContain('root');
+    });
+});
+
+describe('Security: exposeServerErrors means the same in both formats', () => {
+    const open = createResponseKit({ includeTimestamp: false, exposeServerErrors: true });
+    const texts = (error: unknown, options?: { expose: boolean }) =>
+        [open.error(error, options).error.message, open.problem(error, options).detail];
+
+    it.each([
+        ['a 5xx', HttpError.internalServerError('pool exhausted')],
+        ['an unknown error', new Error('pool exhausted')],
+        ['a 503 of http-errors, which marks every 5xx `expose: false`', createError(503, 'pool exhausted')],
+    ])('it shows %s', (_label, error) => {
+        expect(texts(error)).toEqual(['pool exhausted', 'pool exhausted']);
+        expect(texts(error, { expose: false })).not.toContain('pool exhausted');
+    });
+
+    it.each([
+        ['an explicit expose: false', new HttpError(503, { message: 'secret', expose: false })],
+        ['a system error', Object.assign(new Error('connect ECONNREFUSED secret:5432'), { code: 'ECONNREFUSED' })],
+        ['a hidden 4xx', new HttpError(403, { message: 'secret', expose: false })],
+    ])('it never shows %s', (_label, error) => {
+        expect(JSON.stringify([open.error(error), open.problem(error)])).not.toContain('secret');
+    });
+});
+
+describe('Security: stack traces have one switch in both formats', () => {
+    const err = HttpError.fromError(new Error('secret'));
+    const shown = (development: boolean, includeStack?: boolean) => {
+        const k = createResponseKit({ isDevelopment: development });
+        return [k.error(err, { includeStack }).error, k.problem(err, { includeStack })].map(({ stack, causes }) => [stack, causes]);
+    };
+    const all = [err.stack, ['Error: secret']];
+    const none = [undefined, undefined];
+
+    it('development mode shows them, includeStack overrides it', () => {
+        expect(shown(true)).toEqual([all, all]);
+        expect(shown(true, false)).toEqual([none, none]);
+        expect(shown(false)).toEqual([none, none]);
+        expect(shown(false, true)).toEqual([all, all]);
+        expect(err.toProblemDetails()).not.toHaveProperty('stack');
     });
 });
 

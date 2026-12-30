@@ -187,8 +187,9 @@ export interface KitConfig {
      */
     metadataSanitizer?: (metadata: Record<string, unknown>) => Record<string, unknown>;
     /**
-     * Expose 5xx error messages to clients by default (default: false).
-     * Strongly discouraged in production.
+     * Expose the message, metadata and validation issues of 5xx errors to clients,
+     * in both formats (default: false). An explicit `expose: false` still hides them,
+     * and so does a system error. Strongly discouraged in production.
      */
     exposeServerErrors?: boolean;
     /**
@@ -294,6 +295,9 @@ export interface ProblemDetails {
     errors?: ValidationIssue[];
     /** Extension: correlation/request id */
     request_id?: string;
+    /** Extensions of development mode: stack trace and messages of the causes */
+    stack?: string;
+    causes?: string[];
     /** Extension members */
     [key: string]: unknown;
 }
@@ -308,6 +312,8 @@ export interface ProblemOptions {
     requestId?: string;
     /** Extra extension members */
     extensions?: Record<string, unknown>;
+    /** Include stack trace and causes (`kit.problem()` overrides its dev-mode default with it) */
+    includeStack?: boolean;
     /** Force-expose (or hide) the error message */
     expose?: boolean;
 }

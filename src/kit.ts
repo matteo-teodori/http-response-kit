@@ -19,7 +19,7 @@ import type {
     ProblemDetails,
     ProblemOptions,
 } from './types';
-import { HttpError } from './errors/HttpError';
+import { HttpError, isHiddenOnPurpose } from './errors/HttpError';
 import { getSuccessDefinition } from './constants/success-definitions';
 import { HttpSuccessCode, HttpRedirectCode } from './constants/status-codes';
 import { clonePlain, shownMembers } from './clone';
@@ -163,6 +163,16 @@ export class ResponseKit {
     }
 
     /**
+     * Whether the error's own text and data may be sent. The call decides first, then the error;
+     * `exposeServerErrors` only lifts the default of a 5xx, never an explicit `expose: false`,
+     * which system errors have too.
+     */
+    private isExposed(error: HttpError, override: boolean | undefined): boolean {
+        const isLifted = this.config.exposeServerErrors === true && error.isServerError() && !isHiddenOnPurpose(error);
+        return override ?? (error.expose || isLifted);
+    }
+
+    /**
      * Resolve the outgoing client-facing message for an error.
      *
      * Priority: messageResolver > explicit message (if exposed)
@@ -257,9 +267,7 @@ export class ResponseKit {
         const cfg = this.config;
         const resolvedRequestId = this.resolveRequestId(requestId);
 
-        const exposed =
-            config.expose ??
-            (error.expose || (error.isServerError() && cfg.exposeServerErrors === true));
+        const exposed = this.isExposed(error, config.expose);
 
         const response: ErrorResponse = {
             success: false,
@@ -346,19 +354,14 @@ export class ResponseKit {
      */
     problem(error: unknown, options: ProblemOptions = {}): ProblemDetails {
         const httpError = HttpError.fromError(error);
-        const exposed = options.expose ?? httpError.expose;
-
-        const problemOptions: ProblemOptions = { ...options };
-        const typeBase = options.typeBase ?? this.config.problemTypeBase;
-        if (typeBase !== undefined) {
-            problemOptions.typeBase = typeBase;
-        }
-        const requestId = this.resolveRequestId(options.requestId);
-        if (requestId !== undefined) {
-            problemOptions.requestId = requestId;
-        }
-
-        const problem = httpError.toProblemDetails(problemOptions);
+        const exposed = this.isExposed(httpError, options.expose);
+        const problem = httpError.toProblemDetails({
+            ...options,
+            expose: exposed,
+            typeBase: options.typeBase ?? this.config.problemTypeBase,
+            requestId: this.resolveRequestId(options.requestId),
+            includeStack: options.includeStack ?? this.isDevelopment(),
+        });
         problem.detail = this.resolveMessage(httpError, exposed);
         // That method is the error's own, and in an older copy of the package it sends them.
         if (!exposed && problem.errors === httpError.validationErrors) {
