@@ -29,9 +29,14 @@ function snakeToCamel(key: string): string {
     return key.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 }
 
-/** Floor to an integer and clamp to a minimum; non-finite inputs fall back to `min`. */
-function clampInt(value: number, min: number): number {
-    return Number.isFinite(value) ? Math.max(min, Math.floor(value)) : min;
+/**
+ * Floor to an integer and clamp to a minimum; non-finite inputs fall back to `min`.
+ * Numeric strings and BigInt keep their value, whatever the types say: node-postgres
+ * returns `COUNT(*)` as a string, and `total: 0` would tell the client there is nothing.
+ */
+function clampInt(value: unknown, min: number): number {
+    const n = typeof value === 'string' || typeof value === 'bigint' ? Number(value) : value;
+    return typeof n === 'number' && Number.isFinite(n) ? Math.max(min, Math.floor(n)) : min;
 }
 
 /** Shallow-convert response keys to camelCase (plus pagination metadata) */
@@ -391,10 +396,7 @@ export class ResponseKit {
         const effectiveLimit = clampInt(pagination.limit, 1);
         const effectivePage = clampInt(pagination.page, 1);
         const effectiveTotal = clampInt(pagination.total, 0);
-        const totalPages =
-            pagination.totalPages !== undefined
-                ? clampInt(pagination.totalPages, 0)
-                : Math.ceil(effectiveTotal / effectiveLimit);
+        const totalPages = clampInt(pagination.totalPages ?? Math.ceil(effectiveTotal / effectiveLimit), 0);
         return this.success<T[]>({
             data,
             message,

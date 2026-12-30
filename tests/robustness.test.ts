@@ -114,6 +114,20 @@ describe('Pagination normalization (M2)', () => {
         expect(p.total).toBe(10);
     });
 
+    it('keeps the value of numeric strings (COUNT(*) in node-postgres) and BigInt', () => {
+        const pagination = (input: object) => kit.paginated([], input as never).metadata!.pagination;
+        const expected = { page: 3, limit: 20, total: 105, total_pages: 6, has_next: true, has_prev: true };
+        expect(pagination({ page: '3', limit: '20', total: '105' })).toEqual(expected);
+        expect(pagination({ page: 3n, limit: 20n, total: 105n })).toEqual(expected);
+        expect(pagination({ page: 3, limit: 20, total: 105, totalPages: null })).toEqual(expected); // computed, not 0
+    });
+
+    it('clamps what is not a number at all, such as a hostile query string, without throwing', () => {
+        const hostile = { toString: 'x' }; // `?page[toString]=x` in Express 4
+        const res = kit.paginated([], { page: hostile, limit: 'abc', total: '' } as never);
+        expect(res.metadata!.pagination).toMatchObject({ page: 1, limit: 1, total: 0 });
+    });
+
     it('handles values beyond MAX_SAFE_INTEGER without producing NaN', () => {
         const res = kit.paginated([], { page: 1, limit: Number.MAX_SAFE_INTEGER, total: Number.MAX_SAFE_INTEGER });
         const p = (res.metadata as { pagination: Record<string, number> }).pagination;
