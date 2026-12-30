@@ -284,6 +284,9 @@ HttpError.tooManyRequests('Slow down', 30).getHeaders(); // { 'Retry-After': '30
 
 Adapters set these headers automatically.
 
+429 and 503 say `Retry-After: 60` when you give no delay. If you do not know it, pass
+`retryAfter: null` (`HttpError.tooManyRequests('Slow down', null)`) and none is sent.
+
 ## Pagination
 
 ```typescript

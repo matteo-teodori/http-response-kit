@@ -52,11 +52,12 @@ export interface HttpErrorOptions {
      */
     cause?: unknown;
     /**
-     * Retry-after hint: a non-negative integer number of seconds, or an absolute
-     * `Date` (serialized as an HTTP-date in the `Retry-After` header). Validated
-     * at construction — RFC 9110 §10.2.3.
+     * Retry-after hint: a non-negative number of seconds, rounded up to an integer,
+     * or an absolute `Date` (serialized as an HTTP-date in the `Retry-After` header).
+     * Validated at construction — RFC 9110 §10.2.3. Without it 429 and 503 say 60
+     * seconds; `null` says nothing, for when you do not know.
      */
-    retryAfter?: number | Date;
+    retryAfter?: number | Date | null;
     /**
      * Whether the error message is safe to expose to clients.
      * Defaults to `true` for 4xx and `false` for 5xx (security best practice:

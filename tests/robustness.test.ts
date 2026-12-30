@@ -5,6 +5,7 @@
  * or emit a malformed contract.
  */
 import { describe, it, expect, vi } from 'vitest';
+import vm from 'node:vm';
 import { HttpError } from '../src/errors/HttpError';
 import { createResponseKit } from '../src/kit';
 
@@ -23,15 +24,49 @@ describe('Status code validation (C2)', () => {
 });
 
 describe('retryAfter validation (M1)', () => {
-    for (const bad of [-5, NaN, Infinity, -Infinity, 1e21, 3.5]) {
+    const foreignDate = vm.runInNewContext('new Date(0)'); // not our Date: it must not pass for a number of seconds
+    for (const bad of [-5, -0.5, NaN, Infinity, -Infinity, 1e21, '30', foreignDate]) {
         it(`rejects retryAfter=${String(bad)}`, () => {
-            expect(() => new HttpError(429, { retryAfter: bad })).toThrow(RangeError);
+            expect(() => new HttpError(429, { retryAfter: bad as number })).toThrow(RangeError);
         });
     }
 
     it('accepts a non-negative integer of seconds', () => {
         expect(new HttpError(429, { retryAfter: 0 }).getHeaders()['Retry-After']).toBe('0');
         expect(new HttpError(429, { retryAfter: 30 }).getHeaders()['Retry-After']).toBe('30');
+    });
+
+    it('rounds a fraction up: a limiter that divides milliseconds must not lose its 429', () => {
+        expect(HttpError.tooManyRequests('Slow down', 29.5)).toMatchObject({ code: 429, retryAfter: 30 });
+        expect(new HttpError(429, { retryAfter: 0.2 }).getHeaders()['Retry-After']).toBe('1');
+    });
+
+    it('sends no hint for null, also through the two factories that have a default', () => {
+        for (const err of [new HttpError(503, { retryAfter: null }), HttpError.tooManyRequests('x', null), HttpError.serviceUnavailable('x', null)]) {
+            expect(err.getHeaders()).toEqual({});
+            expect(createResponseKit().error(err).retry_after).toBeUndefined();
+        }
+        expect(new HttpError(503).getHeaders()).toEqual({ 'Retry-After': '60' });
+    });
+
+    it('takes the delay from a Retry-After header, whatever its case, instead of the default', () => {
+        const err = new HttpError(429, { headers: { 'retry-after': '3600', 'X-A': 'b' } });
+        expect(err.getHeaders()).toEqual({ 'X-A': 'b', 'Retry-After': '3600' });
+        expect(createResponseKit().error(err).retry_after).toBe(3600);
+        expect(new HttpError(429, { headers: { 'Retry-After': '7.5' } }).retryAfter).toBe(8);
+        expect(new HttpError(429, { headers: { 'Retry-After': 'about 5' } }).retryAfter).toBe(60); // to Date, the 1st of May 2001
+
+        const date = 'Thu, 31 Dec 2026 00:00:00 GMT';
+        expect(new HttpError(503, { headers: { 'Retry-After': date } }).getHeaders()).toEqual({ 'Retry-After': date });
+        expect(new HttpError(429, { retryAfter: 5, headers: { 'retry-after': '3600' } }).getHeaders()).toEqual({ 'Retry-After': '5' });
+    });
+
+    it('refuses a Date that has no HTTP-date, and ignores later changes to the caller\'s own', () => {
+        expect(() => new HttpError(503, { retryAfter: new Date('+010000-01-01T00:00:00Z') })).toThrow(RangeError);
+        const date = new Date('2026-12-31T00:00:00Z');
+        const err = new HttpError(503, { retryAfter: date });
+        date.setTime(NaN);
+        expect(err.getHeaders()['Retry-After']).toBe('Thu, 31 Dec 2026 00:00:00 GMT');
     });
 
     it('accepts a Date and serializes it as an HTTP-date in the header only', () => {

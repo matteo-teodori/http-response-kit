@@ -57,19 +57,41 @@ function sanitizeHeaders(headers: Record<string, string> | undefined): Record<st
 }
 
 /** RFC 9110 §10.2.3: Retry-After is a non-negative integer of seconds or an HTTP-date. */
-function assertValidRetryAfter(retryAfter: number | Date): void {
-    if (retryAfter instanceof Date) {
-        if (Number.isNaN(retryAfter.getTime())) {
-            throw new RangeError('Invalid retryAfter: Date is not a valid time.');
-        }
-        return;
+function normalizeRetryAfter(retryAfter: number | Date | null | undefined): number | Date | undefined {
+    if (retryAfter === undefined || retryAfter === null) {
+        return undefined;
     }
-    if (!Number.isInteger(retryAfter) || retryAfter < 0 || retryAfter > Number.MAX_SAFE_INTEGER) {
+    if (retryAfter instanceof Date) {
+        // An HTTP-date has a four-digit year. The comparison also fails for an invalid Date (NaN).
+        const year = retryAfter.getUTCFullYear();
+        if (!(year >= 0 && year <= 9999)) {
+            throw new RangeError('Invalid retryAfter: Date is not a valid time between the years 0 and 9999.');
+        }
+        return new Date(retryAfter); // a copy: the caller may change its own
+    }
+    // A fraction, what a limiter gets by dividing milliseconds, has one valid form: the next integer.
+    const seconds = Math.ceil(retryAfter);
+    if (typeof retryAfter !== 'number' || !(retryAfter >= 0) || !Number.isSafeInteger(seconds)) {
         throw new RangeError(
-            `Invalid retryAfter: ${String(retryAfter)}. Must be a non-negative integer of seconds or a Date.`
+            `Invalid retryAfter: ${String(retryAfter)}. Must be a non-negative number of seconds or a Date.`
         );
     }
+    return seconds;
 }
+
+/**
+ * What a `Retry-After` header says, or `undefined` when that is nothing valid. Strict about
+ * dates, which all start with the name of a day: `new Date('7.5')` is the 5th of July 2001.
+ * @internal
+ */
+export function parseRetryAfter(value: unknown): number | Date | undefined {
+    const text = String(value ?? '').trim();
+    if (/^\d{1,15}(\.\d+)?$/.test(text)) return Math.ceil(Number(text));
+    const date = new Date(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(text) ? text : NaN);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+const isRetryAfter = ([name]: [string, string]): boolean => name.toLowerCase() === 'retry-after';
 
 /** `instanceof` misses the errors of another realm, and Jest runs each test file in one. */
 function isError(value: unknown): value is Error {
@@ -198,10 +220,16 @@ export class HttpError extends Error {
 
         super(finalMessage);
 
-        const retryAfter = options.retryAfter ?? errorInfo.retryAfter;
-        if (retryAfter !== undefined) {
-            assertValidRetryAfter(retryAfter);
-        }
+        // Frozen, validated copy (see sanitizeHeaders): closes CRLF injection via
+        // post-construction mutation and via time-of-check/time-of-use getters.
+        const headers = sanitizeHeaders(options.headers);
+
+        // The default of the status is for who says nothing: not for a `null` (no hint), nor for
+        // a delay written in `headers`.
+        const retryAfter =
+            options.retryAfter === undefined
+                ? parseRetryAfter(Object.entries(headers ?? {}).find(isRetryAfter)?.[1]) ?? errorInfo.retryAfter
+                : options.retryAfter;
 
         this.name = 'HttpError';
         this.code = errorInfo.code;
@@ -211,13 +239,11 @@ export class HttpError extends Error {
         this.title = errorInfo.title;
         this.details = errorInfo.details;
         this.metadata = options.metadata;
-        this.retryAfter = retryAfter;
+        this.retryAfter = normalizeRetryAfter(retryAfter);
         this.expose = options.expose ?? errorInfo.code < 500;
         this.errorCode = options.errorCode;
         this.validationErrors = options.validationErrors;
-        // Frozen, validated copy (see sanitizeHeaders): closes CRLF injection via
-        // post-construction mutation and via time-of-check/time-of-use getters.
-        this.headers = sanitizeHeaders(options.headers);
+        this.headers = headers;
         this.instance = options.instance;
 
         // Native ES2022 error cause + typed accessor. The accessor promises an Error,
@@ -247,12 +273,15 @@ export class HttpError extends Error {
      * (e.g. `Retry-After` for 429/503, plus any custom headers).
      */
     getHeaders(): Record<string, string> {
-        const headers: Record<string, string> = { ...this.headers };
-        if (this.retryAfter !== undefined) {
-            headers['Retry-After'] =
-                this.retryAfter instanceof Date ? this.retryAfter.toUTCString() : String(this.retryAfter);
+        if (this.retryAfter === undefined) {
+            return { ...this.headers };
         }
-        return headers;
+        // One Retry-After, whatever the case it was given in: Node would send the last, Fetch both.
+        const others = Object.entries(this.headers ?? {}).filter((header) => !isRetryAfter(header));
+        return {
+            ...Object.fromEntries(others),
+            'Retry-After': this.retryAfter instanceof Date ? this.retryAfter.toUTCString() : String(this.retryAfter),
+        };
     }
 
     /**
@@ -478,7 +507,7 @@ export class HttpError extends Error {
     }
 
     /** 429 Too Many Requests */
-    static tooManyRequests(message?: string, retryAfter?: number | Date, metadata?: Record<string, unknown>): HttpError {
+    static tooManyRequests(message?: string, retryAfter?: number | Date | null, metadata?: Record<string, unknown>): HttpError {
         return new HttpError(429, { message, metadata, retryAfter });
     }
 
@@ -512,7 +541,7 @@ export class HttpError extends Error {
     }
 
     /** 503 Service Unavailable */
-    static serviceUnavailable(message?: string, retryAfter?: number | Date, metadata?: Record<string, unknown>): HttpError {
+    static serviceUnavailable(message?: string, retryAfter?: number | Date | null, metadata?: Record<string, unknown>): HttpError {
         return new HttpError(503, { message, metadata, retryAfter });
     }
 
