@@ -17,6 +17,6 @@ You can expect an acknowledgement within 72 hours and a coordinated disclosure t
 ## Security design of this library
 
 - **5xx messages are never exposed to clients by default** (`expose: false`): internal error details (DB errors, connection strings, stack info) stay server-side.
-- Stack traces and cause chains are serialized **only** in development mode.
-- `metadata` is omitted for non-exposable errors and can be filtered via the `metadataSanitizer` hook.
+- Stack traces and cause chains, which contain the original message, are serialized **only** in development mode or on an explicit `includeStack: true`.
+- `metadata` and validation issues are omitted for non-exposable errors; error `metadata` can also be filtered via the `metadataSanitizer` hook.
 - Core response fields (`success`, `status_code`, ...) are protected from override via `additionalFields`.

@@ -40,6 +40,36 @@ describe('Security: expose semantics', () => {
     });
 });
 
+describe('Security: validation issues follow `expose`', () => {
+    // Checking an upstream's answer against a schema names internal fields and quotes their values.
+    const issues = [{ field: 'ledger.shard', message: 'Expected UUID, received "db-7.internal"' }];
+
+    it.each([
+        ['a 5xx', HttpError.validation(issues, 'Bad upstream payload', 502)],
+        ['an explicit expose: false', new HttpError(400, { validationErrors: issues, expose: false })],
+    ])('are not sent with %s', (_label, err) => {
+        for (const body of [kit.error(err), kit.problem(err), err.toProblemDetails()]) {
+            expect(JSON.stringify(body)).not.toMatch(/ledger|db-7/);
+        }
+        expect(err.validationErrors).toEqual(issues); // still there for the logs
+        expect(kit.error(err, { expose: true }).error.errors).toEqual(issues);
+    });
+
+    it('are not sent for an error of an older copy of the package either, whose own method adds them', () => {
+        const err = HttpError.validation(issues, 'Bad upstream payload', 502);
+        expect(kit.problem(err, { extensions: { errors: 'of this response' } }).errors).toBe('of this response');
+        err.toProblemDetails = () => ({ type: 'about:blank', title: err.title, status: err.code, errors: err.validationErrors! });
+        expect(kit.problem(err)).not.toHaveProperty('errors');
+    });
+
+    it('follow a per-response override too', () => {
+        const err = HttpError.validation(issues);
+        expect(kit.error(err, { expose: false }).error.errors).toBeUndefined();
+        expect(kit.problem(err, { expose: false }).errors).toBeUndefined();
+        expect(kit.error(err).error.errors).toEqual(issues);
+    });
+});
+
 describe('Security: a responseTransformer does not cancel toJSON()', () => {
     class User {
         id = 1;

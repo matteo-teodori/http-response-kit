@@ -65,7 +65,7 @@ export interface HttpErrorOptions {
      * (e.g. "USER_NOT_FOUND", "ERR-1042"). Serialized as `error.code`.
      */
     errorCode?: string;
-    /** Structured validation issues (serialized as `error.errors`) */
+    /** Structured validation issues (serialized as `error.errors` when the error is exposed) */
     validationErrors?: ValidationIssue[];
     /** Extra HTTP headers to send with the error (merged into `getHeaders()`) */
     headers?: Record<string, string>;

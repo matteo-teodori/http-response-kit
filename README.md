@@ -68,9 +68,9 @@ const errorResponse = api.error(HttpError.notFound('User not found'));
 
 `HttpError` carries an `expose` flag: `true` for 4xx, **`false` for 5xx by default**.
 When an error is not exposable, serialization replaces the message with the generic
-status description and omits `metadata` — so internal details (DB errors, connection
-strings, stack info) never reach clients. The original message stays on the instance
-for logging.
+status description and omits `metadata` and validation issues — so internal details
+(DB errors, connection strings, stack info) never reach clients. The original message
+stays on the instance for logging.
 
 ```typescript
 const err = HttpError.fromError(new Error('ECONNREFUSED db:5432'));

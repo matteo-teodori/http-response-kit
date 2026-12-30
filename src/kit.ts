@@ -230,8 +230,9 @@ export class ResponseKit {
      *
      * Security: when the error is not exposable (5xx by default), the outgoing
      * message falls back to the generic status description (or the configured
-     * custom message for that code) and `metadata` is omitted. The original
-     * message stays available on the error instance for logging.
+     * custom message for that code); `metadata` and validation issues are
+     * omitted. The original message stays available on the error instance for
+     * logging.
      */
     error(error: HttpError, config: ErrorResponseConfig = {}): ErrorResponse {
         const { includeStack, additionalFields, requestId } = config;
@@ -270,8 +271,8 @@ export class ResponseKit {
             response.error.details = error.details;
         }
 
-        // Structured validation issues
-        if (error.validationErrors?.length) {
+        // Structured validation issues: field names and values, so they follow the message
+        if (exposed && error.validationErrors?.length) {
             response.error.errors = error.validationErrors;
         }
 
@@ -344,6 +345,10 @@ export class ResponseKit {
 
         const problem = httpError.toProblemDetails(problemOptions);
         problem.detail = this.resolveMessage(httpError, exposed);
+        // That method is the error's own, and in an older copy of the package it sends them.
+        if (!exposed && problem.errors === httpError.validationErrors) {
+            delete problem.errors;
+        }
         return problem;
     }
 

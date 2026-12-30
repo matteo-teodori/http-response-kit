@@ -260,7 +260,7 @@ export class HttpError extends Error {
         if (this.errorCode) {
             problem.code = this.errorCode;
         }
-        if (this.validationErrors?.length) {
+        if (exposed && this.validationErrors?.length) {
             problem.errors = this.validationErrors;
         }
         if (options.requestId) {
