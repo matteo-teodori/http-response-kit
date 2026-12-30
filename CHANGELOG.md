@@ -5,6 +5,153 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - Unreleased
+
+The adapters now run against the real frameworks, and what that showed is fixed. No
+export is removed or renamed and no member changes its meaning, but **existing answers
+change status, headers and members**. They are all listed here.
+
+### Statuses that change
+
+| What happens | 2.1 | 2.2 |
+|---|---|---|
+| An error made by the framework, by its parsers and plugins, by `@fastify/error` or by `http-errors`: malformed or empty body (on Hono in `validator()`, not in `c.req.json()`), body too large, media type, undecodable URL, missing token, rate limit, `ctx.throw()`, `HTTPException` | 500 | its own |
+| Express, Fastify: the handler had set a 4xx or 5xx on the response, then failed | 500 | the one it had set, with the generic text |
+| `AbortSignal.timeout()`, a TLS handshake or an agent's connection that takes too long | 500 | 504 |
+| An invalid certificate, a failed TLS handshake, a proxy that fails, a host that is down, an answer that is not HTTP, too long or cut, an HTTP/2 reset, any of these or a refused connection inside `Promise.any()` | 500 | 502 |
+| No local port left (`EADDRNOTAVAIL`) | 500 | 503 |
+| The client hangs up while its body is read or its upstream call is waiting | 502 or 500 | 400 |
+| A header of the error that Node cannot send; `metadata` or validation issues that JSON cannot carry, with a BigInt or a cycle | 500, or the framework's own page | the status of the error |
+| A 429 or 503 with a fractional `retryAfter` | 500 (the constructor threw) | 429 or 503 |
+| Fastify: a request refused by a schema with `$async` or by a validator wired by hand (Zod, Valibot, Joi, Yup, Superstruct) | 500 | 422 |
+| Koa: a bare 404 or 405, with the new not-found handler | plain text | the same, in the contract |
+
+The text of an error that declares itself a 4xx, or that the framework made, is sent too:
+`createError(404, 'No row in users')` was a generic 500. A `status` that proves nothing is
+still answered with a 500, because it can be the answer that an upstream gave to you: see
+"Which statuses reach the client" in the README.
+
+### Members that change
+- **`error.code`** (`code` in Problem Details) names the cause of the new 502, 503 and 504:
+  `CERT_HAS_EXPIRED`, `ETIMEDOUT` for `AbortSignal.timeout()`. `hideSystemErrorCodes` keeps it out.
+- **Validation issues** are at most 1,000, the last of which has the code
+  `issues_truncated` and says how many were left out (`maxValidationErrors`).
+- **Fastify validation**: `field` names the property that is missing or should not be there
+  (it was `(body)`), decodes `~1`, and says `(querystring)`, `(params)` or `(headers)` when
+  that is the part that failed. With several issues `message` is always `Validation failed`.
+- **`request_id`** of an error is now the one that success responses have: the kit's
+  `requestIdProvider` comes before the header. The Fastify 404 has one too, Hono's
+  `requestId()` is recognized, an empty header is not an id, a numeric id is a string.
+- **`retry_after`** of a 429 or a 503 is the delay found in the error's `Retry-After` header or on
+  the response, where a limiter wrote it, instead of 60. A ban (403) has one too.
+- **Not-found messages** no longer repeat the query string.
+- **`exposeServerErrors: true`** also applies to `kit.problem()`. In both formats it no longer
+  exposes an error with an explicit `expose: false`, nor a system error.
+- **`kit.problem()` in development mode** has `stack` and `causes`, like `kit.error()`.
+- **BigInt** in `metadata` and in validation issues is sent as a decimal string where it made the
+  answer fail. A member that contains a cycle is left out.
+- **`casing: 'camel'`**: `additionalFields` can no longer replace `statusCode`, `requestId` or
+  `retryAfter`.
+- **`paginatedCursor()`** clamps `limit` (≥ 1) and `total` (≥ 0), and an empty `nextCursor`
+  gives `has_next: false`.
+- **A hook that returns something unusable** is ignored, where it put `"message": null` or an
+  empty object in the answer. A thrown plain object shows the generic text on a 4xx, where it
+  showed `[object Object]`.
+- **Fastify and the published schemas**: `metadata`, pagination and extensions are no longer
+  dropped. The adapter's answers no longer pass through the response schema of the route, nor
+  through a custom `setReplySerializer`.
+
+### Headers that change
+- `WWW-Authenticate`, `Allow`, `Retry-After`, `Content-Range` and the others that RFC 9110 ties
+  to an error leave with the errors that now keep their status.
+- `Retry-After: 60` no longer replaces the value of a limiter, or one given in `headers`.
+- The headers of the answer that was not given are removed: `Content-Encoding`,
+  `Transfer-Encoding`, `Trailer`, `Content-Disposition`, `Content-Range` (not that of a 416,
+  `bytes */1234`), `ETag`, `Last-Modified`, the digests of the body, `Expires`, the
+  `*-Cache-Control` of CDNs, and `Cache-Control` unless it only forbids caching.
+- On Koa 2 the problem format has its media type, `application/problem+json`. On Fastify it no
+  longer has a `charset`, which JSON does not define.
+
+### Logs that change
+- **Without `onError`, unexpected errors are logged** through the framework's own channel. Until
+  now they vanished. The same happens when the hook fails.
+- A wrapped error has the stack of the line that failed. pino and `console.error` print it twice,
+  because it is also in the cause.
+- The class is called `HttpError` in log entries, no longer `_HttpError`.
+- Without `onHookError`, a header that was dropped is reported to `console.error`.
+
+### Types and calls that change
+- `cause` in `HttpErrorOptions` is `unknown`: code that reads `options.cause.message` must narrow
+  it first.
+- The entries of `HttpErrorDefinitions` and of the other tables are frozen. Assigning to one does
+  not compile, and throws a `TypeError`: use `retryAfter: null` to send no hint.
+- `HttpError` has new members (`status`, `statusCode`, `problemType`, `extensions`,
+  `maxValidationErrors`): a subclass that uses one of these names for something else, or for a
+  getter, no longer compiles. A `get statusCode() { return this.code; }` can be deleted.
+- `success()` throws a `RangeError` for a status that is not an integer between 100 and 599.
+- `createErrorCatalog()` throws a `RangeError` for an impossible status, instead of the factory
+  inside a request.
+- `mapSystemError()` gives `undefined` for an `HttpError`.
+- `configure()` ignores members that are `undefined`; they used to reset the setting.
+- `metadataSanitizer` gets a copy of what JSON would show, after `toJSON()`, and not your own
+  object: what it deletes stays in the logs.
+
+### Added
+- **`type` and `extensions` on `HttpError` and on catalog entries** (RFC 9457): a problem type of
+  its own, and data for the client that also reaches it through an adapter. `kit.error()` shows
+  the extensions inside `metadata`. The `metadataSanitizer` runs on them in both formats.
+- **`status` and `statusCode` on `HttpError`**, for the frameworks, `http-errors` and error
+  trackers: on Express, Fastify and Koa a 404 is no longer a 500 where our handler is not in
+  charge, nor an incident anywhere.
+- **`koaNotFoundHandler()` and `honoNotFoundHandler()`**, also through `createApi()`.
+- **`retryAfter: null`**: no hint, also in `tooManyRequests()` and `serviceUnavailable()`.
+- **`hideSystemErrorCodes`** keeps `ECONNREFUSED` and the like out of the answers. The default is
+  `false`.
+- **`maxValidationErrors`** on the kit, the adapters, `HttpError` and single calls.
+  `HttpError.validation()` accepts the other error options too.
+- `includeStack` for `kit.problem()`, `toProblemDetails()` and `toProblem()`; `kit.error()` accepts
+  any error; `expose` in the argument of `messageResolver`; `null` cursors; `AdapterOptions` from
+  every adapter.
+- The agent skill is in the npm package.
+
+### Fixed
+- The documented code compiles: `app.onError(honoErrorHandler())`, `asyncHandler()` with
+  `req.params` or Express's own types, `Fastify({ frameworkErrors: handler })`, `cause: err` in a
+  catch, a request context described by an interface, `exactOptionalPropertyTypes`, an error or a
+  kit of the CommonJS copy in ESM code, the subpaths under `module: commonjs`.
+- `HttpError.fromError()` no longer throws for an object without a prototype or an error whose code
+  is `constructor`, and keeps thrown plain objects as `cause`.
+- `getConfig()` is a snapshot, as documented: changing its `customMessages` changed the kit.
+- A failing hook of the kit, async ones included, never ends the process.
+- Koa: an error after the first bytes cuts the answer instead of being appended to it, and an error
+  after `ctx.respond = false` is answered, as Koa itself does.
+- A catalog factory honours `options.message`. An extension called `constructor` is sent.
+
+### Deprecated
+- **Node 20**, which reached end-of-life in April 2026. Every 2.x still runs on it.
+- `CatalogEntry.title` and `ErrorResponseConfig.instance`: they never had an effect.
+
+[SUPPORT.md](SUPPORT.md) lists what 3.0 will change.
+
+### Specification 1.2
+New or changed requirements (MUST), each with a conformance vector; there are 82 now.
+- Security: validation issues and extension members of a hidden error are omitted; exposing all 5xx
+  by configuration excludes explicitly hidden and system errors; core members are protected under
+  their camelCase names.
+- `retry_after` is an integer, rounded up, and absent for an absolute date or "no hint".
+- `error.code` is sent whatever `expose` says. A status outside the registry keeps its number,
+  with fixed texts.
+- Exposing all 5xx by configuration applies to both formats.
+- A list of issues that was cut ends with `issues_truncated`, with a fixed field and message.
+- The `type` of an error does not change `error.type`; extension members do not override reserved
+  ones.
+- More codes are mapped, at least four causes down; failures without one are reported with the
+  closest; a status declared for the client wins.
+- Cursor pagination is normalized, and a null cursor is sent as null; numeric strings keep their
+  value.
+
+Section 12 now allows a security fix to tighten required output in a minor version.
+
 ## [2.1.1] - Unreleased
 
 Only the defects that leaked data, let a request through, ended the process or

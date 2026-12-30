@@ -1,6 +1,6 @@
 {
   "name": "http-response-kit",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "Framework-agnostic HTTP error & response standardization for Node.js - RFC 9457 Problem Details, secure-by-default error exposure, domain error catalogs, and first-class adapters for Express/Fastify/Koa/Hono.",
   "type": "commonjs",
   "main": "./dist/index.js",
