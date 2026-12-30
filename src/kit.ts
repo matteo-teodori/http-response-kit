@@ -18,6 +18,7 @@ import type {
     KitConfig,
     ProblemDetails,
     ProblemOptions,
+    ResponseCasing,
 } from './types';
 import { HttpError, isHiddenOnPurpose } from './errors/HttpError';
 import { getSuccessDefinition } from './constants/success-definitions';
@@ -37,6 +38,19 @@ function snakeToCamel(key: string): string {
 function clampInt(value: unknown, min: number): number {
     const n = typeof value === 'string' || typeof value === 'bigint' ? Number(value) : value;
     return typeof n === 'number' && Number.isFinite(n) ? Math.max(min, Math.floor(n)) : min;
+}
+
+/** Members of the error envelope that `additionalFields` can never replace (SPEC section 3), as each casing sends them. */
+const CORE_MEMBERS = ['success', 'status_code', 'error', 'timestamp', 'metadata', 'retry_after', 'request_id'];
+const PROTECTED: Record<ResponseCasing, ReadonlySet<string>> = {
+    snake: new Set(CORE_MEMBERS),
+    camel: new Set(CORE_MEMBERS.map(snakeToCamel)),
+};
+
+/** What JSON makes of a value, with BigInt as decimal strings. Throws for a cycle. */
+function throughJson(value: unknown): unknown {
+    const json = JSON.stringify(value, (_key, member: unknown) => (typeof member === 'bigint' ? String(member) : member));
+    return json === undefined ? undefined : JSON.parse(json);
 }
 
 // What each hook may return, checked at run time: JavaScript and `any` get past the types.
@@ -300,7 +314,7 @@ export class ResponseKit {
 
         // Structured validation issues: field names and values, so they follow the message
         if (exposed && error.validationErrors?.length) {
-            response.error.errors = error.validationErrors;
+            Object.assign(response.error, this.serializable('validationErrors', { errors: error.validationErrors }));
         }
 
         // Stack trace + cause chain in development mode only (separate fields)
@@ -324,21 +338,21 @@ export class ResponseKit {
             response.metadata = metadata;
         }
 
-        // Add any additional fields (protecting core structure)
-        if (additionalFields) {
-            const { success, status_code, error: _error, timestamp, metadata, retry_after, request_id, ...safeFields } = additionalFields;
-            Object.assign(response, safeFields);
-        }
-
-        return this.finalize(response);
+        // Add any additional fields (protecting core structure). Compared under the name that goes
+        // on the wire: with camel casing `statusCode` would take the place of `status_code`.
+        const casing = cfg.casing ?? 'snake';
+        const extra = Object.entries(additionalFields ?? {}).filter(
+            ([key]) => !PROTECTED[casing].has(casing === 'camel' ? snakeToCamel(key) : key)
+        );
+        return this.finalize({ ...response, ...this.serializable('additionalFields', Object.fromEntries(extra)) });
     }
 
     /** What `metadata` shows of an error: its extensions and its metadata. */
     private publicMetadata(error: HttpError): Record<string, unknown> {
-        return this.sanitized('metadata', () => {
+        return this.serializable('metadata', this.sanitized('metadata', () => {
             const metadata = shownMembers(error.metadata);
             return error.extensions ? { ...shownMembers(error.extensions), ...metadata } : metadata;
-        });
+        }));
     }
 
     /** The data of an error that `read` gives, after the user's sanitizer. */
@@ -349,6 +363,24 @@ export class ResponseKit {
         // It gets a copy: what it deletes in place must stay in the logs. One that fails must fail
         // closed: nothing, rather than unsanitized data.
         return this.callHook('metadataSanitizer', () => sanitizer(clonePlain(data)), isObject) ?? {};
+    }
+
+    /**
+     * `record` as JSON can carry it. A BigInt or a cycle would make the framework's serializer
+     * throw later, and its own error page replace the whole answer. A BigInt becomes a decimal
+     * string. A member with a cycle in it is dropped whole: without the cycle, the rest of a
+     * `req` would go to the client.
+     */
+    private serializable<T extends Record<string, unknown>>(source: string, record: T): T {
+        try {
+            JSON.stringify(record);
+            return record;
+        } catch {
+            const members = Object.entries(record)
+                .map(([key, value]) => [key, this.callHook(source, () => throughJson(value), isAnything)] as const)
+                .filter(([, value]) => value !== undefined);
+            return Object.fromEntries(members) as T;
+        }
     }
 
     /** Format a response from any error (converts to HttpError first, as `error()` does) */
@@ -377,7 +409,7 @@ export class ResponseKit {
         if (!exposed && problem.errors === httpError.validationErrors) {
             delete problem.errors;
         }
-        return problem;
+        return this.serializable('extensions', problem);
     }
 
     // ========================================================================

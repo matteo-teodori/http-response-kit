@@ -218,8 +218,10 @@ export interface KitConfig {
      * `responseTransformer`, `requestIdProvider`) throws or returns something
      * unusable, a promise included (hooks are synchronous), and when an adapter's
      * `onError` throws or rejects (which goes to `console.error` if this one is not
-     * set). The kit always falls back to safe default behavior; this hook only
-     * surfaces the failure for logging. Its own failures are swallowed.
+     * set). Also, under the names `metadata`, `extensions`, `validationErrors` and
+     * `additionalFields`, when a member had to be left out because JSON cannot carry
+     * it. The kit always falls back to safe default behavior; this hook only surfaces
+     * the failure for logging. Its own failures are swallowed.
      */
     onHookError?: (hook: string, error: unknown) => void;
 }

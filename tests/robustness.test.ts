@@ -385,3 +385,76 @@ describe('User hooks that return the wrong thing are contained too', () => {
         expect(kit.error(HttpError.badRequest('bad', circular)).metadata).toEqual({ id: 1 });
     });
 });
+
+describe('An error answer can always be serialized', () => {
+    const circular: Record<string, unknown> = { token: 'secret' };
+    circular.self = circular;
+    const data = () => ({ id: 10n, list: [{ n: 1n }], request: circular, kept: 1, skipped: undefined });
+    const safe = { id: '10', list: [{ n: '1' }], kept: 1 };
+
+    it('BigInt becomes a decimal string, a member with a cycle is dropped and reported', () => {
+        const onHookError = vi.fn();
+        const kit = createResponseKit({ includeTimestamp: false, onHookError });
+        expect(kit.error(HttpError.conflict('Taken', data())).metadata).toEqual(safe);
+        expect(kit.problem(new HttpError(409, { extensions: data() }))).toMatchObject({ status: 409, ...safe });
+        expect(kit.problem(HttpError.conflict(), { extensions: data() })).not.toHaveProperty('request');
+        expect(kit.error(HttpError.conflict(), { additionalFields: data() })).toMatchObject({ status_code: 409, ...safe });
+        expect(onHookError.mock.calls.map(([source]) => source)).toEqual(['metadata', 'extensions', 'extensions', 'additionalFields']);
+    });
+
+    it('nor do validation issues that a schema library filled with such values make it fail', () => {
+        const err = HttpError.validation([{ field: 'id', message: 'Too big', maximum: 10n } as never]);
+        const onHookError = vi.fn();
+        const kit = createResponseKit({ onHookError });
+        expect(kit.error(err).error.errors).toEqual([{ field: 'id', message: 'Too big', maximum: '10' }]);
+        expect(kit.problem(err).errors).toEqual([{ field: 'id', message: 'Too big', maximum: '10' }]);
+        const cyclic = kit.error(HttpError.validation([{ field: 'id', message: 'Wrong', input: circular } as never]));
+        expect(cyclic).toMatchObject({ status_code: 422, error: { message: 'Validation failed' } });
+        expect(JSON.stringify(cyclic)).not.toContain('secret');
+        expect(onHookError).toHaveBeenCalledExactlyOnceWith('validationErrors', expect.any(TypeError));
+    });
+
+    it('nothing is converted when JSON.stringify works, as with a BigInt.prototype.toJSON of the application', () => {
+        const at = new Date(0);
+        expect(createResponseKit().error(HttpError.conflict('x', { at })).metadata!.at).toBe(at);
+    });
+
+    it('an entity as metadata shows what its toJSON() says, also when that fails or holds a BigInt', () => {
+        class Row {
+            hash = 'secret';
+            constructor(private readonly shown: () => unknown) {}
+            toJSON() { return this.shown(); }
+        }
+        const metadata = (shown: () => unknown) => createResponseKit().error(HttpError.conflict('x', new Row(shown) as never)).metadata;
+        expect(metadata(() => ({ id: 1n }))).toEqual({ id: '1' });
+        expect(metadata(() => { throw new Error('no'); })).toBeUndefined();
+    });
+
+    it('a getter that throws costs the data, not the answer', () => {
+        const lazy = Object.defineProperty({ id: 1 }, 'posts', { enumerable: true, get() { throw new Error('no session'); } });
+        const onHookError = vi.fn();
+        const kit = createResponseKit({ onHookError });
+        expect(kit.error(HttpError.conflict('Taken', lazy))).toMatchObject({ status_code: 409, error: { message: 'Taken' } });
+        expect(kit.problem(new HttpError(409, { message: 'Taken', extensions: lazy }))).toMatchObject({ status: 409, detail: 'Taken' });
+        expect(onHookError.mock.calls.map(([source]) => source)).toEqual(['metadata', 'extensions']);
+    });
+});
+
+describe('additionalFields never replace a core member, in either casing', () => {
+    const forged = {
+        success: true, status_code: 200, statusCode: 200, request_id: 'x', requestId: 'x',
+        retry_after: 0, retryAfter: 0, error: 'x', timestamp: 'x', metadata: 'x', docs_url: '/d',
+    };
+    const answer = (casing: 'snake' | 'camel') =>
+        createResponseKit({ includeTimestamp: false, casing }).error(HttpError.tooManyRequests('slow', 30), { requestId: 'real', additionalFields: forged });
+
+    it('camel: under the name they have on the wire', () => {
+        expect(answer('camel')).toEqual({
+            success: false, statusCode: 429, requestId: 'real', retryAfter: 30, docsUrl: '/d', error: expect.objectContaining({ type: 'too_many_requests' }),
+        });
+    });
+
+    it('snake: `statusCode` is a free name there', () => {
+        expect(answer('snake')).toMatchObject({ success: false, status_code: 429, request_id: 'real', retry_after: 30, statusCode: 200, docs_url: '/d' });
+    });
+});
