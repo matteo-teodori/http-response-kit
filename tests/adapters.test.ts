@@ -5,6 +5,7 @@ import { errorHandler, notFoundHandler, asyncHandler } from '../src/adapters/exp
 import { fastifyErrorHandler, fastifyNotFoundHandler } from '../src/adapters/fastify';
 import { koaErrorHandler } from '../src/adapters/koa';
 import { honoErrorHandler } from '../src/adapters/hono';
+import type { AdapterOptions } from '../src/adapters/shared';
 import { PROBLEM_CONTENT_TYPE } from '../src/responses/problem';
 
 const kit = createResponseKit({ includeTimestamp: false });
@@ -232,5 +233,63 @@ describe('Hono adapter', () => {
         expect(captured.body.request_id).toBe('h-1');
         // 503 message is not exposable by default
         expect(captured.body.error.message).not.toBe('Down');
+    });
+});
+
+describe('an onError hook that fails', () => {
+    /** Each adapter answers a thrown 404; the result is the status it sent. */
+    const adapters: Record<string, (options: AdapterOptions) => Promise<number>> = {
+        express: async (options) => {
+            const res = mockExpressRes();
+            errorHandler(options)(HttpError.notFound(), { headers: {} }, res, vi.fn());
+            return res.statusCode;
+        },
+        fastify: async (options) => {
+            const reply = mockReply();
+            fastifyErrorHandler(options)(HttpError.notFound(), { headers: {} }, reply);
+            return reply.statusCode;
+        },
+        koa: async (options) => {
+            const ctx: any = { headers: {}, set: vi.fn() };
+            await koaErrorHandler(options)(ctx, async () => { throw HttpError.notFound(); });
+            return ctx.status;
+        },
+        hono: async (options) => {
+            const c = { req: { header: () => undefined }, json: (_body: unknown, status?: number) => status };
+            return honoErrorHandler(options)(HttpError.notFound(), c) as number;
+        },
+    };
+    const failures: Array<[string, () => void]> = [
+        ['throws', () => { throw new Error('log service down'); }],
+        ['rejects', async () => { throw new Error('log service down'); }],
+    ];
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    describe.each(Object.entries(adapters))('%s', (_name, answer) => {
+        it.each(failures)('never affects the answer when it %s, and onHookError is told', async (_how, onError) => {
+            const onHookError = vi.fn();
+            expect(await answer({ kit: createResponseKit({ onHookError }), onError })).toBe(404);
+            await settle();
+            expect(onHookError).toHaveBeenCalledExactlyOnceWith('onError', new Error('log service down'));
+        });
+    });
+
+    it.each(failures)('goes to the console when it %s and there is no onHookError', async (_how, onError) => {
+        const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        await adapters.express!({ onError });
+        await settle();
+        expect(log).toHaveBeenCalledExactlyOnceWith('[http-response-kit] onError:', expect.stringContaining('Error: log service down'));
+        log.mockRestore();
+    });
+
+    it('never ends the process, even when the reporter is down too', async () => {
+        const unhandled = vi.fn();
+        process.on('unhandledRejection', unhandled);
+        const down = async () => { throw new Error('down'); };
+        await adapters.express!({ onError: down, kit: createResponseKit({ onHookError: down }) });
+        createResponseKit({ messageResolver: () => { throw new Error('x'); }, onHookError: down }).error(HttpError.notFound());
+        await settle();
+        process.off('unhandledRejection', unhandled);
+        expect(unhandled).not.toHaveBeenCalled();
     });
 });

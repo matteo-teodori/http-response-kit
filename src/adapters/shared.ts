@@ -17,7 +17,11 @@ export interface AdapterOptions {
     kit?: ResponseKit;
     /** Request header carrying the correlation id (default: "x-request-id") */
     requestIdHeader?: string;
-    /** Called with every handled error — hook your logger here */
+    /**
+     * Called with every handled error — hook your logger here. One that throws or
+     * rejects never affects the answer: the kit's `onHookError` is told or, without
+     * it, `console.error`.
+     */
     onError?: (error: HttpError, requestId?: string) => void;
     /** Override stack inclusion (default: kit dev mode) */
     includeStack?: boolean;
@@ -41,6 +45,28 @@ export interface ErrorPayload {
     error: HttpError;
 }
 
+/** For a kit without `onHookError`. Only the stack: an HTTP client's error also shows the request, token included. */
+const toConsole = (hook: string, cause: unknown): void =>
+    console.error(`[http-response-kit] ${hook}:`, (cause as Error | undefined)?.stack ?? cause);
+
+/**
+ * Run the logging hook. One that fails, even later as a rejected promise (`=> void` accepts
+ * async functions), must neither replace the answer nor end the process. It must not go
+ * unseen either: a logger that is broken takes every error with it.
+ */
+async function notify(kit: ResponseKit, hook: () => unknown): Promise<void> {
+    try {
+        await hook();
+    } catch (cause) {
+        const { onHookError = toConsole } = kit.getConfig();
+        try {
+            await onHookError('onError', cause);
+        } catch {
+            /* a throwing error reporter is swallowed on purpose */
+        }
+    }
+}
+
 /**
  * Convert any thrown value into a normalized, ready-to-send error payload.
  * @internal
@@ -54,7 +80,7 @@ export function buildErrorPayload(
     const error = HttpError.fromError(err);
     const useProblem = options.problem ?? kit.getConfig().format === 'problem';
 
-    options.onError?.(error, requestId);
+    void notify(kit, () => options.onError?.(error, requestId));
 
     const headers = error.getHeaders();
 

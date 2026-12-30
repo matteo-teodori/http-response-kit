@@ -126,7 +126,8 @@ export class ResponseKit {
     /** Report a user-hook failure without ever propagating it. */
     private reportHookError(hook: string, err: unknown): void {
         try {
-            this.config.onHookError?.(hook, err);
+            // An async reporter type-checks too: its rejection would end the process.
+            Promise.resolve(this.config.onHookError?.(hook, err)).catch(() => {});
         } catch {
             /* a throwing error reporter is swallowed on purpose */
         }

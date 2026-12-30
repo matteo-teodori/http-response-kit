@@ -192,9 +192,10 @@ export interface KitConfig {
     requestIdProvider?: () => string | undefined;
     /**
      * Notified when a user hook (`messageResolver`, `metadataSanitizer`,
-     * `responseTransformer`, `requestIdProvider`) throws. The kit always falls
-     * back to safe default behavior; this hook only surfaces the failure for
-     * logging. It must not throw (a throwing reporter is swallowed).
+     * `responseTransformer`, `requestIdProvider`) throws, or when an adapter's
+     * `onError` throws or rejects (which goes to `console.error` if this one is not
+     * set). The kit always falls back to safe default behavior; this hook only
+     * surfaces the failure for logging. Its own failures are swallowed.
      */
     onHookError?: (hook: string, error: unknown) => void;
 }
