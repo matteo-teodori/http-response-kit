@@ -71,6 +71,38 @@ function assertValidRetryAfter(retryAfter: number | Date): void {
     }
 }
 
+/** `instanceof` misses the errors of another realm, and Jest runs each test file in one. */
+function isError(value: unknown): value is Error {
+    return value instanceof Error || Object.prototype.toString.call(value) === '[object Error]';
+}
+
+/** The text of any thrown value, for the logs. `String()` alone throws for an object without a prototype. */
+function messageOf(value: unknown): string {
+    try {
+        const { message, errors } = Object(value) as { message?: unknown; errors?: unknown };
+        // A refused connection to `localhost` is an AggregateError without a message: the facts are in `errors`.
+        if (message === '' && Array.isArray(errors)) return errors.slice(0, 5).map(String).join('; ');
+        return typeof message === 'string' ? message : String(value);
+    } catch {
+        return Object.prototype.toString.call(value);
+    }
+}
+
+/**
+ * The HttpError that stands for a foreign error: same text for the logs, the error itself
+ * as `cause`, and its stack. A stack taken here would lead to the error handler, not to
+ * the line that failed.
+ * @internal
+ */
+export function wrapError(error: unknown, status: number, options: HttpErrorOptions = {}): HttpError {
+    const isObject = typeof error === 'object' && error !== null;
+    const wrapped = new HttpError(status, { message: messageOf(error), cause: isObject ? error : undefined, ...options });
+    if (isError(error) && typeof error.stack === 'string') {
+        wrapped.stack = error.stack;
+    }
+    return wrapped;
+}
+
 /**
  * Custom HTTP Error class that extends the native Error class.
  * Provides structured error information for HTTP responses.
@@ -176,9 +208,12 @@ export class HttpError extends Error {
         this.headers = sanitizeHeaders(options.headers);
         this.instance = options.instance;
 
-        // Native ES2022 error cause + typed accessor
+        // Native ES2022 error cause + typed accessor. The accessor promises an Error,
+        // and a `catch` can give anything: wrap the rest, so that the logs lose nothing.
         if (options.cause !== undefined) {
-            this.cause = options.cause;
+            this.cause = isError(options.cause)
+                ? options.cause
+                : new Error(messageOf(options.cause), { cause: options.cause });
         }
 
         // Maintains proper stack trace for where error was thrown
@@ -544,18 +579,9 @@ export class HttpError extends Error {
             return systemError;
         }
 
-        if (error instanceof Error) {
-            return new HttpError(fallbackCode, {
-                message: error.message,
-                cause: error,
-                expose: fallbackCode < 500,
-            });
-        }
-
-        return new HttpError(fallbackCode, {
-            message: String(error),
-            expose: fallbackCode < 500,
-        });
+        // A plain object thrown by an SDK is not a message written for our client, even on a 4xx.
+        const isPlainObject = typeof error === 'object' && error !== null && !isError(error);
+        return wrapError(error, fallbackCode, { expose: fallbackCode < 500 && !isPlainObject });
     }
 
     /**
@@ -596,8 +622,8 @@ export class HttpError extends Error {
         const chain: string[] = [];
         let current: unknown = this.cause;
         let depth = 0;
-        while (current instanceof Error && depth < 10) {
-            chain.push(`${current.name}: ${current.message}`);
+        while (isError(current) && depth < 10) {
+            chain.push(`${current.name}: ${messageOf(current)}`);
             current = (current as { cause?: unknown }).cause;
             depth++;
         }

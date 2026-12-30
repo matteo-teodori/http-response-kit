@@ -68,6 +68,11 @@ describe('System/socket error mapping', () => {
         expect(HttpError.fromError(original)).toBe(original);
     });
 
+    it('mapSystemError() leaves a deliberate HttpError alone, even one with a socket cause', () => {
+        expect(mapSystemError(new HttpError(409, { cause: sysError('ECONNRESET') }))).toBeUndefined();
+        expect(mapSystemError(HttpError.fromError(sysError('ECONNRESET')))).toBeUndefined();
+    });
+
     it('map is frozen and only contains 5xx statuses', () => {
         expect(Object.isFrozen(SystemErrorStatusMap)).toBe(true);
         for (const status of Object.values(SystemErrorStatusMap)) {

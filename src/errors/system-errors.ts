@@ -17,8 +17,7 @@
  * @module errors/system-errors
  */
 
-import type { HttpErrorOptions } from '../types';
-import { HttpError } from './HttpError';
+import { HttpError, wrapError } from './HttpError';
 
 /**
  * Mapping from Node.js / undici error codes to HTTP status codes.
@@ -69,7 +68,8 @@ export function findSystemErrorCode(error: unknown): string | undefined {
     let depth = 0;
     while (current !== null && typeof current === 'object' && depth < MAX_CAUSE_DEPTH) {
         const code = (current as { code?: unknown }).code;
-        if (typeof code === 'string' && code in SystemErrorStatusMap) {
+        // Not `in`: a code can come from an upstream's JSON, and "constructor" is in every object.
+        if (typeof code === 'string' && Object.hasOwn(SystemErrorStatusMap, code)) {
             return code;
         }
         current = (current as { cause?: unknown }).cause;
@@ -98,23 +98,10 @@ export function findSystemErrorCode(error: unknown): string | undefined {
  * ```
  */
 export function mapSystemError(error: unknown): HttpError | undefined {
-    const code = findSystemErrorCode(error);
+    // An HttpError is already a decision, even when a socket error caused it.
+    const code = HttpError.isHttpError(error) ? undefined : findSystemErrorCode(error);
     if (code === undefined) {
         return undefined;
     }
-
-    const status = SystemErrorStatusMap[code];
-    if (status === undefined) {
-        return undefined;
-    }
-
-    const options: HttpErrorOptions = {
-        message: error instanceof Error ? error.message : String(error),
-        expose: false,
-        errorCode: code,
-    };
-    if (error instanceof Error) {
-        options.cause = error;
-    }
-    return new HttpError(status, options);
+    return wrapError(error, SystemErrorStatusMap[code] as number, { expose: false, errorCode: code });
 }

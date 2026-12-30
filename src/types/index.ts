@@ -46,8 +46,11 @@ export interface HttpErrorOptions {
     message?: string;
     /** Additional metadata */
     metadata?: Record<string, unknown>;
-    /** Original error cause (also set as the native ES2022 `Error.cause`) */
-    cause?: Error;
+    /**
+     * Original error cause (also set as the native ES2022 `Error.cause`). As there, it can
+     * be anything a `catch` gives; what is not an Error is wrapped in one.
+     */
+    cause?: unknown;
     /**
      * Retry-after hint: a non-negative integer number of seconds, or an absolute
      * `Date` (serialized as an HTTP-date in the `Retry-After` header). Validated

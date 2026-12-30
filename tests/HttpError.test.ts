@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import vm from 'node:vm';
 import { HttpError } from '../src/errors/HttpError';
+import { createResponseKit } from '../src/kit';
 import { HttpClientErrorCode, HttpServerErrorCode } from '../src/constants/status-codes';
 import { HttpErrorDefinitions } from '../src/constants/error-definitions';
 import { HttpSuccessDefinitions, HttpRedirectDefinitions, HttpInfoDefinitions } from '../src/constants/success-definitions';
@@ -189,6 +191,56 @@ describe('HttpError', () => {
             expect(httpErr.message).toBe('42');
             expect(httpErr.code).toBe(500);
         });
+    });
+
+    describe('fromError() with whatever can be thrown', () => {
+        it.each(['constructor', 'toString', '__proto__'])('an error whose code is %j, a name every object has', (code) => {
+            expect(HttpError.fromError(Object.assign(new Error('x'), { code })).code).toBe(500);
+        });
+
+        it.each([
+            ['an object without a prototype', Object.create(null)],
+            ['a toString() that throws', { toString() { throw new Error('no'); } }],
+        ])('%s', (_label, thrown) => {
+            expect(HttpError.fromError(thrown)).toMatchObject({ code: 500, message: expect.stringMatching(/^\[object/) });
+        });
+
+        it('a plain object, as some SDKs throw: its text and the object for the logs, nothing for the client', () => {
+            const thrown = { code: 'PGRST116', message: 'no rows in accounts' };
+            const err = HttpError.fromError(thrown, 404);
+            expect(err.message).toBe('no rows in accounts');
+            expect(err.cause?.cause).toBe(thrown);
+            expect(JSON.stringify(createResponseKit().error(err))).not.toContain('accounts');
+        });
+
+        it('an error of another realm, as in Jest', () => {
+            const foreign: unknown = vm.runInNewContext('new TypeError("boom")');
+            const err = HttpError.fromError(foreign);
+            expect(err.message).toBe('boom');
+            expect(err.cause).toBe(foreign);
+            expect(err.getCauseChain()).toEqual(['TypeError: boom']);
+        });
+
+        it('keeps the stack of the line that failed, not of the error handler', () => {
+            function loadInvoice(): unknown { return JSON.parse('{broken'); }
+            let err: HttpError | undefined;
+            try { loadInvoice(); } catch (e) { err = HttpError.fromError(e); }
+            expect(err!.stack).toContain('loadInvoice');
+        });
+
+        it('a refused connection to localhost: an AggregateError without a message', () => {
+            const refused = new AggregateError([new Error('connect ECONNREFUSED ::1:5432')], '');
+            expect(HttpError.fromError(refused).message).toBe('Error: connect ECONNREFUSED ::1:5432');
+            const itself = new AggregateError([], '');
+            itself.errors.push(itself);
+            expect(HttpError.fromError(itself).code).toBe(500);
+        });
+    });
+
+    it('accepts as cause anything a catch can give', () => {
+        const cause = { reason: 'plain object' };
+        expect(new HttpError(502, { cause }).cause?.cause).toBe(cause);
+        expect(new HttpError(502, { cause: 'text' }).getCauseChain()).toEqual(['Error: text']);
     });
 
     describe('definition consistency (#5)', () => {
