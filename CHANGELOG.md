@@ -31,6 +31,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 | Express, Fastify: the handler sets a 4xx or 5xx on the response, then fails | 500 | the one it set, with the generic text |
 | An upstream takes too long: `AbortSignal.timeout()`, a TLS handshake, an agent's connection | 500 | 504 |
 | An upstream fails: its certificate, a TLS handshake, a proxy, a host that is down, an answer that is not HTTP, too long or cut, an HTTP/2 reset, any of these or a refused connection inside `Promise.any()` | 500 | 502 |
+| A DNS query fails, as for a `mongodb+srv` address | 500 (502 when there is no such host) | 502, 503 or 504 |
 | No local port is left (`EADDRNOTAVAIL`) | 500 | 503 |
 | The client hangs up while you read its body or wait for an upstream | 502 or 500 | 400 |
 | The error has a header that Node cannot send, or `metadata` or validation issues that JSON cannot carry: a BigInt, a cycle | 500, or the framework's own page | its own |

@@ -50,6 +50,11 @@ export const SystemErrorStatusMap: Readonly<Record<string, number>> = Object.fre
     UNABLE_TO_GET_ISSUER_CERT: 502,
     UNABLE_TO_GET_ISSUER_CERT_LOCALLY: 502,
     UNABLE_TO_VERIFY_LEAF_SIGNATURE: 502,
+    INVALID_PURPOSE: 502,  // only for clients, or signed by what is not a CA
+    INVALID_CA: 502,
+    PATH_LENGTH_EXCEEDED: 502,
+    CERT_CHAIN_TOO_LONG: 502,
+    CERT_REJECTED: 502,
 
     // Timeouts -> 504 Gateway Timeout
     ETIMEDOUT: 504,
@@ -64,12 +69,20 @@ export const SystemErrorStatusMap: Readonly<Record<string, number>> = Object.fre
     ENOBUFS: 503,
     EADDRNOTAVAIL: 503,    // no local port left for outgoing connections
 
+    // The names that a DNS query has for what a lookup calls ENOTFOUND, EAI_AGAIN or a timeout:
+    // `dns.resolveSrv()`, for a `mongodb+srv` address
+    ENODATA: 502,
+    ESERVFAIL: 503,
+    EREFUSED: 503,
+    ETIMEOUT: 504,
+
     // undici / Node 18+ global fetch
     UND_ERR_CONNECT_TIMEOUT: 504,
     UND_ERR_HEADERS_TIMEOUT: 504,
     UND_ERR_BODY_TIMEOUT: 504,
     UND_ERR_SOCKET: 502,
     UND_ERR_DESTROYED: 502,
+    UND_ERR_INFO: 502,     // HTTP/2: the upstream closed the stream before its answer
     UND_ERR_CLOSED: 502,
     UND_ERR_HEADERS_OVERFLOW: 502,
     UND_ERR_RES_CONTENT_LENGTH_MISMATCH: 502,
@@ -87,6 +100,8 @@ function closestCode(name: unknown, code: unknown): string | undefined {
     if (name === 'TimeoutError' && code === 23) return 'ETIMEDOUT';
     // A TLS handshake or an HTTP answer that makes no sense. The parser error of undici 8 has no code.
     if (name === 'HTTPParserError' || (typeof code === 'string' && /^(ERR_SSL|HPE)_/.test(code))) return 'EPROTO';
+    // What Node calls every objection of OpenSSL to a certificate for which it has no name.
+    if (code === 'UNSPECIFIED') return 'CERT_UNTRUSTED';
     return undefined;
 }
 

@@ -171,7 +171,7 @@ status instead of a generic 500:
 |-------|--------|
 | `ECONNREFUSED`, `ECONNRESET`, `EPIPE`, `ENOTFOUND`, `EHOSTUNREACH`, a TLS handshake or certificate that fails, a malformed or reset HTTP/1 or HTTP/2 answer | 502 Bad Gateway |
 | `ETIMEDOUT`, `UND_ERR_CONNECT_TIMEOUT`, `UND_ERR_HEADERS_TIMEOUT`, `AbortSignal.timeout()` | 504 Gateway Timeout |
-| `EAI_AGAIN`, `EMFILE`, `ENOBUFS`, `EADDRNOTAVAIL` | 503 Service Unavailable |
+| `EAI_AGAIN`, `ESERVFAIL`, `EMFILE`, `ENOBUFS`, `EADDRNOTAVAIL` | 503 Service Unavailable |
 
 A client that hangs up is a 400, not a 502. Any other `AbortError` stays a 500: only your
 code knows why it cancelled the call.
@@ -673,7 +673,7 @@ shows the complete reference. Key entry points:
 The wire format and semantics are defined in a language-agnostic, versioned
 specification: [`spec/SPEC.md`](spec/SPEC.md) (spec v1.2). Implementations in
 any language can claim conformance by replaying the golden
-[test vectors](spec/vectors/vectors.json) — 82 cases and the registry of statuses,
+[test vectors](spec/vectors/vectors.json) — 84 cases and the registry of statuses,
 covering the envelopes, exposure/sanitization rules, RFC 9457 output, system-error
 mapping, pagination and casing. This TypeScript library is the reference implementation
 and replays the vectors in its own test suite (`tests/conformance.test.ts`).

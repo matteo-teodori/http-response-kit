@@ -1555,6 +1555,50 @@
       }
     },
     {
+      "name": "system-certificate-refused",
+      "description": "A certificate refused for a reason without a name is reported as CERT_UNTRUSTED",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "fetch failed",
+        "causeMessage": "permitted subtree violation",
+        "causeSystemCode": "UNSPECIFIED"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server.",
+          "code": "CERT_UNTRUSTED"
+        }
+      }
+    },
+    {
+      "name": "system-dns-query",
+      "description": "A DNS query that the resolver cannot answer is temporary",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "querySrv ESERVFAIL _mongodb._tcp.db.example.com",
+        "systemCode": "ESERVFAIL"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 503,
+        "error": {
+          "type": "service_unavailable",
+          "title": "Service Unavailable",
+          "message": "The server is currently unable to handle the request due to temporary overloading or maintenance.",
+          "details": "The server is currently unable to handle the request due to temporary overloading or maintenance.",
+          "code": "ESERVFAIL"
+        },
+        "retry_after": 60
+      }
+    },
+    {
       "name": "system-cancelled-by-timeout",
       "description": "The timeout of a cancelled call is reported as ETIMEDOUT",
       "method": "fromError",

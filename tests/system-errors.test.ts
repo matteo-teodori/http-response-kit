@@ -52,6 +52,10 @@ describe('System/socket error mapping', () => {
         ['an HTTP/2 reset', 'ERR_HTTP2_STREAM_ERROR', 502, 'ERR_HTTP2_STREAM_ERROR'],
         ['a TLS handshake that times out', 'ERR_TLS_HANDSHAKE_TIMEOUT', 504, 'ERR_TLS_HANDSHAKE_TIMEOUT'],
         ['no local port left', 'EADDRNOTAVAIL', 503, 'EADDRNOTAVAIL'],
+        ['an HTTP/2 stream closed without an answer', 'UND_ERR_INFO', 502, 'UND_ERR_INFO'],
+        ['a certificate that is only for clients', 'INVALID_PURPOSE', 502, 'INVALID_PURPOSE'],
+        ['a certificate refused for a reason that Node has no name for', 'UNSPECIFIED', 502, 'CERT_UNTRUSTED'],
+        ['a DNS query that takes too long', 'ETIMEOUT', 504, 'ETIMEOUT'],
     ])('maps %s', (_label, code, status, errorCode) => {
         const mapped = HttpError.fromError(new TypeError('fetch failed', { cause: sysError(code) }));
         expect(mapped).toMatchObject({ code: status, errorCode, expose: false });
