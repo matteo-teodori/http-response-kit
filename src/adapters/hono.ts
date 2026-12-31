@@ -32,19 +32,40 @@ export interface HonoLikeContext {
     env?: any;
     /** Reads what middleware stored: Hono's own `requestId()` keeps the id under that name */
     get?(key: any): unknown;
-    res?: { headers: { get(name: string): string | null } };
+    /** Whether an answer has already been made */
+    finalized?: boolean;
+    res?: any;
     header?(name: string, value?: string): unknown;
+    newResponse?(data: any, init: any): any;
     json(body: any, status?: any, headers?: Record<string, string>): any;
+}
+
+/** The answer that a function deep down gives by throwing: `new HTTPException(302, { res: c.redirect('/login') })`. */
+function thrownAnswer(err: unknown): any {
+    try {
+        const { status, getResponse } = Object(err) as { status?: unknown; getResponse?: unknown };
+        return typeof getResponse === 'function' && Number(status) < 400 ? getResponse.call(err) : undefined;
+    } catch {
+        return undefined; // an error that cannot be read: `buildErrorPayload` copes with it
+    }
 }
 
 /**
  * Hono `onError` handler producing consistent JSON (or RFC 9457) bodies.
  * An `HTTPException` keeps its status, its message and, of the headers of its response,
- * those that belong to an error, such as `WWW-Authenticate`.
+ * those that belong to an error, such as `WWW-Authenticate`. One that carries a redirect
+ * is an answer: it is sent as it is.
  */
 export function honoErrorHandler(options: AdapterOptions = {}) {
     // `any` is Hono's `Response`, which cannot be named without its types.
     return (err: unknown, c: HonoLikeContext): any => {
+        const answer = thrownAnswer(err);
+        if (answer) return c.newResponse?.(answer.body, answer) ?? answer;
+
+        // A middleware failed after the answer was made. That answer cannot be edited when it comes from
+        // `fetch()` or its body is being read: keep only its headers, which ours is built on.
+        if (c.finalized && c.res) c.res = new Response(null, { headers: c.res.headers });
+
         const { signal } = c.req.raw ?? {};
         const payload = buildErrorPayload(err, {
             // The id of Hono's own middleware first: it is the header, unless that was not acceptable.

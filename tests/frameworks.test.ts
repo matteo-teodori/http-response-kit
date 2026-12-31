@@ -12,6 +12,7 @@ import express from 'express';
 import createError from 'http-errors';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import { Hono } from 'hono';
+import { Hono as Hono4 } from 'hono4';
 import { bearerAuth } from 'hono/bearer-auth';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
@@ -949,5 +950,46 @@ describe.each([['koa 2', Koa2], ['koa 3', Koa]])('%s', (_name, App) => {
         app.use(adapter.errorHandler(quiet));
         app.use(adapter.notFoundHandler());
         expect((await (await serve(app.callback()))('/api/nope?token=secret')).json.error.message).toBe('Route GET /api/nope not found');
+    });
+});
+
+describe.each([['hono 4', Hono4 as unknown as typeof Hono], ['hono 5', Hono]])('%s', (_name, App) => {
+    it('answers a middleware that fails after the answer was made', async () => {
+        const afterwards: Record<string, (res: globalThis.Response) => unknown> = {
+            'nobody touched it': () => undefined,
+            'it was read': (res) => res.text(),
+            'it is being read': (res) => { res.body!.getReader(); },
+        };
+        for (const [what, touch] of Object.entries(afterwards)) {
+            const onError = vi.fn();
+            const app = new App();
+            app.onError(createApi().hono.errorHandler({ onError }));
+            app.use(async (c, next) => { c.header('X-Cors', 'yes'); await next(); await touch(c.res); throw new Error('boom'); });
+            // The headers of an answer of fetch() cannot be changed.
+            app.get('/proxy', async () => fetch('data:application/json,{"from":"upstream"}'));
+            app.get('/own', (c) => { c.header('Content-Encoding', 'br'); c.header('Set-Cookie', 'a=1', { append: true }); c.header('Set-Cookie', 'b=2', { append: true }); return c.text('own'); });
+            for (const path of ['/proxy', '/own']) {
+                const res = await app.request(path);
+                expect(await res.json(), `${path}: ${what}`).toMatchObject({ success: false, status_code: 500 });
+                expect(res.status).toBe(500);
+                expect(res.headers.get('content-encoding')).toBeNull();
+                expect(res.headers.getSetCookie()).toEqual(path === '/own' ? ['a=1', 'b=2'] : []);
+            }
+            expect(onError).toHaveBeenCalledTimes(2);
+        }
+    });
+
+    it('sends the answer that an HTTPException carries when that is not an error, such as a redirect', async () => {
+        const onError = vi.fn();
+        const app = new App();
+        app.onError(createApi().hono.errorHandler({ onError }));
+        app.use(async (c, next) => { c.header('X-Cors', 'yes'); await next(); });
+        app.get('/', (c) => { throw new HTTPException(302, { res: c.redirect('/login') }); });
+        app.get('/deep', () => { throw new HTTPException(302, { res: new Response(null, { status: 302, headers: { Location: '/login' } }) }); }); // without a `c`
+        for (const path of ['/', '/deep']) {
+            const res = await app.request(path);
+            expect([res.status, res.headers.get('location'), res.headers.get('x-cors')], path).toEqual([302, '/login', 'yes']);
+        }
+        expect(onError).not.toHaveBeenCalled();
     });
 });

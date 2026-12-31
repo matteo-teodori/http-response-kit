@@ -303,7 +303,8 @@ was refused, not your user's session. So the status of an error is used only whe
 1. the error says that it is meant for the client, with a boolean `expose`: `http-errors`
    and all that is built on it (`express.json()`, `ctx.throw()`, `@fastify/sensible`...);
 2. your framework made it: Fastify's errors and those of `@fastify/error`, Hono's
-   `HTTPException`, a body or a URL that does not parse;
+   `HTTPException`, a body or a URL that does not parse. (An `HTTPException` with a redirect
+   is an answer, and is sent as it is);
 3. on Express and Fastify, your own response already says it: you set the status before
    failing or, on Fastify, `@fastify/rate-limit` or `@fastify/basic-auth` (with its option
    `authenticate`) wrote the header that goes with it. Only the status is used then, not

@@ -40,6 +40,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 | `retryAfter` is a fraction, as when a limiter divides milliseconds | 500 | its own, and the delay is rounded up |
 | Fastify: a schema with `$async`, or a validator wired by hand (Zod, Valibot, Joi, Yup, Superstruct), refuses the request | 500 | 422 |
 | Fastify: `@fastify/response-validation` refuses an answer of yours | 422 | 500 |
+| Hono: a redirect that is thrown, `new HTTPException(302, { res: c.redirect('/login') })` | 500 | the redirect |
 | Koa: a bare 404 or 405, with the new not-found handler | plain text | the same, in the contract |
 
 The text of an error that declares itself a 4xx, or that the framework made, is sent as well: `createError(404, 'No row in users')` was a generic 500. An error that has only a `status` is still a 500, because it can be the answer that an upstream gave to you: see [which statuses reach the client](https://github.com/matteo-teodori/http-response-kit#which-statuses-reach-the-client).
