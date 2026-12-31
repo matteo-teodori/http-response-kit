@@ -170,6 +170,13 @@ describe('HttpError', () => {
             expect(HttpError.isHttpError(err2)).toBe(true);
         });
 
+        it('is not what a copy of its members is: that has none of its methods', () => {
+            const error = HttpError.conflict('Taken');
+            expect(HttpError.isHttpError(Object.create(error))).toBe(true);
+            expect(HttpError.isHttpError({ ...error })).toBe(false);
+            expect(HttpError.isHttpError(Object.assign(new Error('Taken'), error))).toBe(false);
+        });
+
         it('should serialize correctly via toJSON', () => {
             const error = new HttpError(429, { retryAfter: 120, metadata: { limit: 100 } });
             const json = error.toJSON();

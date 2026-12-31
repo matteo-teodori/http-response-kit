@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import createError from 'http-errors';
+import { HttpError } from '../../src/errors/HttpError';
 
 const superagent = createRequire(import.meta.url)('superagent');
 
@@ -79,11 +80,13 @@ export const refused: ForeignCase[] = [
     { what: 'superagent on an unreadable 400: a SyntaxError with a piece of the body', make: () => askUpstream(400, 'secret-db-7 is down'), status: 500 },
     { what: 'an `expose` that is not a boolean', make: () => Object.assign(new Error('secret'), { status: 404, expose: 'public' }), status: 500 },
     { what: 'our own fetch wrapper', make: () => Object.assign(new Error('secret'), { status: 401, statusCode: 401 }), status: 500 },
+    { what: 'the members of an HttpError on another Error: it has none of its methods', make: () => Object.assign(new Error('secret'), HttpError.conflict('secret')), status: 500 },
     { what: 'the JSON error of another Fastify service, copied', make: () => Object.assign(new Error('secret'), { statusCode: 401, code: 'FST_JWT_NO_AUTHORIZATION_IN_HEADER' }), status: 500 },
 ];
 
 /** What `throw await res.json()` gives: another service can write there every proof that we look for. */
 export const refusedJson: ForeignCase[] = [
+    { ...HttpError.conflict('secret') }, // not JSON, but a plain object as well: `throw { ...err }`
     { expose: true, status: 401, statusCode: 401 },
     { name: 'SyntaxError', status: 400, body: '{"a":' },
     { name: 'FastifyError', code: 'FST_ERR_VALIDATION', statusCode: 400 },

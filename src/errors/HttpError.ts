@@ -191,9 +191,13 @@ export class HttpError extends Error {
      * Brand marking this object as an `HttpError` across realms and duplicate
      * copies of the class. Prefer {@link HttpError.isHttpError} over `instanceof`.
      * @internal left out of the declarations: a `unique symbol` is another type in each copy
-     * of them, so TypeScript alone would refuse a CommonJS error where an ESM one is expected
+     * of them, so TypeScript alone would refuse a CommonJS error where an ESM one is expected.
+     * A getter, so that it stays on the prototype: `{ ...err }` has none of the methods, and must not
+     * pass for an HttpError.
      */
-    readonly [HTTP_ERROR_BRAND] = true as const;
+    get [HTTP_ERROR_BRAND](): true {
+        return true;
+    }
 
     /** HTTP status code */
     readonly code: number;
