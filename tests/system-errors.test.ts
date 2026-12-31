@@ -1,9 +1,35 @@
 import { describe, it, expect, onTestFinished } from 'vitest';
+import { createPrivateKey } from 'node:crypto';
+import { once } from 'node:events';
 import http from 'node:http';
+import http2 from 'node:http2';
+import https from 'node:https';
 import net, { type AddressInfo } from 'node:net';
+import { text } from 'node:stream/consumers';
 import { HttpError } from '../src/errors/HttpError';
 import { mapSystemError, SystemErrorStatusMap } from '../src/errors/system-errors';
 import { createResponseKit } from '../src/kit';
+
+/** Self-signed, valid until 2120, for the server of one test */
+const CERTIFICATE = {
+    key: createPrivateKey({
+        format: 'jwk',
+        key: {
+            kty: 'EC', crv: 'P-256', d: 'ks0sWO2Ko2Wrohq9fN5qhSS_spB3XBD8mUfwmak8UGw',
+            x: 'F7oXise9psFZ47PPbRn1YkEqXeZolCfxbpTwLREGlG0', y: 'p56-gGuzndYd0h7cgVnGPuFyQ5bhVNPgqDFqqZSRvww',
+        },
+    }).export({ type: 'pkcs8', format: 'pem' }),
+    cert: `-----BEGIN CERTIFICATE-----
+MIIBXjCCAQSgAwIBAgIUYVEpg0G/7a4K1H+QsMLarMIoeB4wCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTIwMDEwMTAwMDAwMFoYDzIxMjAwMTAx
+MDAwMDAwWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAAQXuheKx72mwVnjs89tGfViQSpd5miUJ/FulPAtEQaUbaeevoBrs53W
+HdIe3IFZxj7hckOW4VTT4KgxaqmUkb8MozIwMDAdBgNVHQ4EFgQUCnRGZ/+gfXA+
+UTwbY1D+qi7V6HcwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiA8
+TMK5GwDy3w/+KVX+tgfLdBZdINVZfBKprU9Rts5JgAIhAKOB7KnU6I36vynIrR1P
+tD67793/6Dmz+Um6mfDpV26p
+-----END CERTIFICATE-----`,
+};
 
 function sysError(code: string, message = `syscall failed: ${code}`): Error {
     const err = new Error(message) as Error & { code: string };
@@ -61,7 +87,8 @@ describe('System/socket error mapping', () => {
         expect(mapped).toMatchObject({ code: status, errorCode, expose: false });
     });
 
-    describe('failures without a known code, from real sockets', () => {
+    // The shape of these errors is the business of Node, and a new version can change it.
+    describe('from real sockets, with fetch and with node:http', () => {
         const listen = async (server: net.Server): Promise<string> => {
             await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
             onTestFinished(() => { server.close(); });
@@ -69,7 +96,53 @@ describe('System/socket error mapping', () => {
         };
         const failure = (request: Promise<unknown>) => request.then(() => undefined, (e: unknown) => HttpError.fromError(e));
         const get = (url: string, options: http.RequestOptions = {}) =>
-            new Promise((resolve, reject) => { http.get(url, options, resolve).on('error', reject); });
+            new Promise<http.IncomingMessage>((resolve, reject) => {
+                (url.startsWith('https:') ? https : http).get(url, options, resolve).on('error', reject);
+            });
+        const both = (url: string) => Promise.all([
+            failure(fetch(url).then((res) => res.text())),
+            failure(get(url).then((res) => text(res))),
+        ]);
+
+        it('a refused connection', async () => {
+            const server = net.createServer();
+            await listen(server);
+            // The port of a client: nobody listens there, and nobody else can take it in the meantime.
+            const client = net.connect((server.address() as AddressInfo).port, '127.0.0.1');
+            onTestFinished(() => { client.destroy(); });
+            await once(client, 'connect');
+            for (const err of await both(`http://127.0.0.1:${client.localPort}/`)) {
+                expect(err).toMatchObject({ code: 502, errorCode: 'ECONNREFUSED' });
+            }
+        });
+
+        it('an upstream that hangs up, before its answer or in the middle of it', async () => {
+            const url = await listen(http.createServer((req, res) => {
+                if (req.url === '/') return void res.destroy();
+                res.writeHead(200, { 'content-length': 100 }).write('half', () => { res.destroy(); });
+            }));
+            for (const err of [...await both(url), ...await both(`${url}half`)]) {
+                expect(err).toMatchObject({ code: 502, errorCode: expect.stringMatching(/^(ECONNRESET|UND_ERR_SOCKET)$/) });
+            }
+        });
+
+        it('a certificate that does not verify, and a port that does not speak TLS', async () => {
+            const [secure, plain] = [await listen(https.createServer(CERTIFICATE)), await listen(http.createServer())];
+            for (const err of await both(secure.replace('http:', 'https:'))) {
+                expect(err).toMatchObject({ code: 502, errorCode: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
+            }
+            for (const err of await both(plain.replace('http:', 'https:'))) {
+                expect(err).toMatchObject({ code: 502, errorCode: 'EPROTO' });
+            }
+        });
+
+        it('an HTTP/2 stream that is reset', async () => {
+            const server = http2.createServer();
+            server.on('stream', (stream) => { stream.on('error', () => {}).close(http2.constants.NGHTTP2_INTERNAL_ERROR); });
+            const session = http2.connect(await listen(server));
+            onTestFinished(() => { session.destroy(); });
+            expect(await failure(once(session.request(), 'end'))).toMatchObject({ code: 502, errorCode: 'ERR_HTTP2_STREAM_ERROR' });
+        });
 
         it('AbortSignal.timeout() is a gateway timeout; a plain abort is not', async () => {
             const server = http.createServer(() => {});
