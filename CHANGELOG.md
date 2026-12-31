@@ -31,8 +31,8 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 
 | What happens | 2.1 | 2.2 |
 |---|---|---|
-| The framework, a parser, a plugin, `@fastify/error` or `http-errors` refuses the request: malformed or empty body (on Hono in `validator()`, not in `c.req.json()`), body too large, media type, undecodable URL, missing token, rate limit, `ctx.throw()`, `HTTPException` | 500 | its own |
-| Express, Fastify: the handler sets a 4xx or 5xx on the response, then fails | 500 | the one it set, with the generic text |
+| The framework, a parser, a plugin, `@fastify/error` or `http-errors` refuses the request: malformed or empty body (on Hono in `validator()`, not in `c.req.json()`), body too large, media type, undecodable URL, missing token, rate limit, `ctx.throw()`, `HTTPException` | 500, or 502 to 504 if it has a system code, like that of `connect-timeout` | its own |
+| Express, Fastify: the handler sets a 4xx or 5xx other than 500 on the response, then fails | 500, or 502 to 504 for a socket error | the one it set, with the generic text |
 | An upstream takes too long: `AbortSignal.timeout()`, a TLS handshake, an agent's connection | 500 | 504 |
 | An upstream fails: its certificate, a TLS handshake, a proxy, a host that is down, an answer that is not HTTP, too long or cut, an HTTP/2 reset, any of these or a refused connection inside `Promise.any()` | 500 | 502 |
 | A DNS query fails, as for a `mongodb+srv` address | 500 (502 when there is no such host) | 502, 503 or 504 |
@@ -50,11 +50,11 @@ The text of an error that declares itself a 4xx, or public with `expose: true`, 
 
 ### Bodies that change
 
-- **`error.code`** (`code` in Problem Details) names the cause of the new 502, 503 and 504, such as `CERT_HAS_EXPIRED` or `ETIMEDOUT`.
+- **`error.code`** (`code` in Problem Details) names the cause of the new 502, 503 and 504, such as `CERT_HAS_EXPIRED` or `ETIMEDOUT`. An error that now keeps its own status no longer shows such a code: the timeout of `@fastify/http-proxy` is still a 504, but without `UND_ERR_HEADERS_TIMEOUT`.
 - **Validation issues**: at most 1,000 are sent. The last one then has the code `issues_truncated` and says how many were left out. `maxValidationErrors: Infinity` sends them all.
 - **Validation on Fastify**: `field` names the property that is missing or should not be there (it was `(body)`), decodes `~1`, and says `(querystring)`, `(params)` or `(headers)` when that is the part that failed. With several issues `message` is always `Validation failed`.
 - **`request_id`** is the same in errors as in successes: the kit's `requestIdProvider` comes before the header. The Fastify 404 has one too, Hono's `requestId()` is recognized, an empty header is not an id, a number becomes a string.
-- **`retry_after`** and the `Retry-After` header of a 429 or a 503 carry the delay that the error or your limiter gives, where they said 60. A ban (403) has one too.
+- **`retry_after`** and the `Retry-After` header of a 429 or a 503 carry the delay that the error or your limiter gives, where they said 60. A ban (403) has one too, and so has every error with a `Retry-After` in its `headers`.
 - **`paginated()`** keeps the value of numbers in another form: a BigInt, a string, as node-postgres returns `COUNT(*)`, a Decimal, a Long. It computes the pages when `totalPages` is `null`. In 2.1.0 they became `total: 0`, `page: 1`, `limit: 1` and `total_pages: 0`.
 - **`paginatedCursor()`** clamps `limit` (≥ 1) and `total` (≥ 0), leaves them out when they are `null`, and gives `has_next: false` for an empty `nextCursor`.
 - **`exposeServerErrors: true`** also applies to `kit.problem()`. In both formats it no longer exposes an error with an explicit `expose: false`, nor a system error.
@@ -71,6 +71,7 @@ The text of an error that declares itself a 4xx, or public with `expose: true`, 
 - `WWW-Authenticate`, `Allow`, `Content-Range` and the others that RFC 9110 ties to an error leave with the errors that now keep their status.
 - The headers of the answer that was not given are removed: `Content-Encoding`, `Transfer-Encoding`, `Trailer`, `Content-Disposition`, `Content-Range` (not that of a 416, `bytes */1234`), `ETag`, `Last-Modified`, the digests of the body, `X-Accel-Redirect`, `X-Sendfile` and `X-LiteSpeed-Location`.
 - So is what says for how long that answer may be kept, unless it only forbids that: `Cache-Control`, `Expires`, the `*-Cache-Control` of CDNs and of LiteSpeed, `Surrogate-Control`, `Edge-Control` and `X-Accel-Expires`.
+- On Hono a header of the error takes the place of the one set before, cookies included, also behind a middleware such as `cors()`, where the old one stayed.
 - On Koa 2 the problem format has its media type, `application/problem+json`. On Fastify it no longer has a `charset`, which JSON does not define.
 
 ### Logs that change
