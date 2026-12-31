@@ -29,6 +29,7 @@ export interface ExpressLikeRequest {
     originalUrl?: string;
     url?: string;
     aborted?: boolean;
+    socket?: { destroyed?: boolean };
     app?: { get?(setting: string): any };
 }
 
@@ -64,7 +65,8 @@ export function errorHandler(options: AdapterOptions = {}): ExpressErrorHandler 
 
         const payload = buildErrorPayload(err, {
             requestId: extractRequestId(req.headers, options.requestIdHeader),
-            aborted: req.aborted,
+            // `aborted` alone is not enough: a request whose body has been read is complete, and stays so.
+            aborted: req.aborted || req.socket?.destroyed,
             status: () => res.statusCode,
             getHeader: (name) => res.getHeader?.(name),
             removeHeader: (name) => res.removeHeader?.(name),

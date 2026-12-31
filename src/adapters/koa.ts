@@ -35,8 +35,8 @@ export interface KoaLikeContext {
     headers?: Record<string, unknown>;
     request?: { headers?: Record<string, unknown> };
     response?: { get(name: string): unknown };
-    req?: { aborted?: boolean };
-    res?: { writableEnded?: boolean; destroy?(): unknown };
+    req?: { aborted?: boolean; socket?: { destroyed?: boolean }; httpVersionMajor?: number };
+    res?: { writableEnded?: boolean; destroy?(error?: Error): unknown };
     app?: { emit?(event: string, ...args: any[]): unknown };
     set(name: string, value: string): void;
     remove?(name: string): void;
@@ -51,9 +51,12 @@ export function koaErrorHandler(options: AdapterOptions = {}) {
         try {
             await next();
         } catch (err) {
+            const isHttp2 = ctx.req?.httpVersionMajor === 2;
             const payload = buildErrorPayload(err, {
                 requestId: extractRequestId(ctx.request?.headers ?? ctx.headers, options.requestIdHeader),
-                aborted: ctx.req?.aborted,
+                // `aborted` alone is not enough: a request whose body has been read is complete, and stays so.
+                aborted: ctx.req?.aborted || ctx.req?.socket?.destroyed,
+                isHttp2,
                 getHeader: (name) => ctx.response?.get(name),
                 removeHeader: (name) => ctx.remove?.(name),
                 // co-body's mark on a body that does not parse. A SyntaxError with a status proves
@@ -66,8 +69,9 @@ export function koaErrorHandler(options: AdapterOptions = {}) {
 
             if (ctx.headerSent) {
                 // An error added to what has left would make a corrupt body that looks complete.
-                // Cut it, unless the handler has already ended it.
-                if (!ctx.res?.writableEnded) ctx.res?.destroy?.();
+                // Cut it, unless the handler has already ended it. In HTTP/2 that takes an error: without
+                // one the stream closes as if it were complete. In HTTP/1.1 it would be one more in the log.
+                if (!ctx.res?.writableEnded) ctx.res?.destroy?.(isHttp2 ? new Error('The answer was cut') : undefined);
                 return;
             }
 

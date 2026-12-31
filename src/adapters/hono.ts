@@ -26,8 +26,10 @@ export interface HonoLikeContext {
         header(name: string): string | undefined;
         method?: string;
         path?: string;
-        raw?: { signal?: { aborted: boolean } };
+        raw?: { signal?: { aborted: boolean; reason?: unknown } };
     };
+    /** What the platform gives. On Node it has the request of `node:http` */
+    env?: any;
     /** Reads what middleware stored: Hono's own `requestId()` keeps the id under that name */
     get?(key: any): unknown;
     res?: { headers: { get(name: string): string | null } };
@@ -43,11 +45,14 @@ export interface HonoLikeContext {
 export function honoErrorHandler(options: AdapterOptions = {}) {
     // `any` is Hono's `Response`, which cannot be named without its types.
     return (err: unknown, c: HonoLikeContext): any => {
+        const { signal } = c.req.raw ?? {};
         const payload = buildErrorPayload(err, {
             // The id of Hono's own middleware first: it is the header, unless that was not acceptable.
             requestId:
                 requestIdOf(c.get?.('requestId')) ?? requestIdOf(c.req.header(options.requestIdHeader ?? 'x-request-id')),
-            aborted: c.req.raw?.signal?.aborted,
+            aborted: signal?.aborted,
+            abortReason: signal?.reason,
+            isHttp2: c.env?.incoming?.httpVersionMajor === 2,
             getHeader: (name) => c.res?.headers.get(name),
             removeHeader: (name) => c.header?.(name, undefined),
             // An HTTPException, recognized as Hono's own handler does. Its headers are in its `res`.

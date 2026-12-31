@@ -54,6 +54,19 @@ describe('Express adapter', () => {
         expect(res.body).toMatchObject({ status_code: 404, request_id: 'req-8' });
     });
 
+    it('logs a bug also when the client has left, but not what failed because it left', () => {
+        const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const gone = { headers: {}, socket: { destroyed: true } };
+        const res = mockExpressRes();
+        res.statusCode = 404; // set by the handler before it failed
+        errorHandler({ kit })(new DOMException('This operation was aborted', 'AbortError'), gone, res, vi.fn());
+        expect(log).not.toHaveBeenCalled();
+        res.statusCode = 404;
+        errorHandler({ kit })(new TypeError('order is undefined'), gone, res, vi.fn());
+        expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('order is undefined'));
+        log.mockRestore();
+    });
+
     it('should delegate when headers already sent', () => {
         const handler = errorHandler({ kit });
         const next = vi.fn();

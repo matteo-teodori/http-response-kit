@@ -20,6 +20,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 - **No stack traces from production bundles.** esbuild and Rolldown, on their default platform, replace `process.env.NODE_ENV` with `"development"`, and that turned development mode on. It is now read at run time. If you wrote `isDevelopment: process.env.NODE_ENV === 'development'`, as our documentation said, delete that line: it brings the leak back.
 - **`asyncHandler()` no longer lets a request through** when the handler rejects without a reason (`Promise.reject()`). Express read that as "carry on" and ran the protected route.
 - **A failing hook no longer ends the process or replaces the answer.** An `onError` that throws or rejects did. It is reported to `onHookError`, which may be async too, or without one to `console.error`.
+- **A header of an error no longer ends the process in HTTP/2.** The `Upgrade` that a 426 needs did, at each request: HTTP/2 has no such header. It is now dropped, and reported to `onHookError`.
 - **The validation issues of a hidden error are hidden too**, like its message and metadata. Hidden means `expose: false`, the default of every 5xx.
 - **Each error has its own copy of the `metadata` in its catalog entry.** It was one object for all requests: what one wrote into `err.metadata` was sent to the following ones.
 

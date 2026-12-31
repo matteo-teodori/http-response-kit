@@ -33,7 +33,7 @@ export interface FastifyLikeRequest {
     url?: string;
     /** Fastify's own request id */
     id?: string | number;
-    raw?: { aborted?: boolean };
+    raw?: { aborted?: boolean; socket?: { destroyed?: boolean }; httpVersionMajor?: number };
     log?: { error(details: object, message: string): void };
 }
 
@@ -132,7 +132,9 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         requestId:
             extractRequestId(request.headers, options.requestIdHeader) ??
             (request.id !== undefined ? String(request.id) : undefined),
-        aborted: request.raw?.aborted,
+        // `aborted` alone is not enough: a request whose body has been read is complete, and stays so.
+        aborted: request.raw?.aborted || request.raw?.socket?.destroyed,
+        isHttp2: request.raw?.httpVersionMajor === 2,
         status: (foreign) => statusOf(reply, foreign),
         getHeader: (name) => reply.getHeader?.(name),
         removeHeader: (name) => reply.removeHeader?.(name),

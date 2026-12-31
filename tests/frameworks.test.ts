@@ -2,9 +2,11 @@
  * What every adapter promises, checked on every supported framework (see
  * tests/support/frameworks.ts for why mocks are not enough).
  */
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import diagnostics from 'node:diagnostics_channel';
+import http from 'node:http';
+import http2 from 'node:http2';
 import net from 'node:net';
 import express from 'express';
 import createError from 'http-errors';
@@ -200,7 +202,7 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
             'Content-Range': 'bytes 0-2/9', 'Content-Disposition': 'attachment; filename="report.csv"',
             'Content-Digest': 'sha-256=:x:', 'Repr-Digest': 'sha-256=:x:', Digest: 'sha-256=x', 'Content-MD5': 'x',
             ETag: '"v1"', 'Last-Modified': 'Wed, 01 Jan 2025 00:00:00 GMT', Expires: 'Fri, 01 Jan 2100 00:00:00 GMT', 'Cache-Control': 'private, max-age=3600',
-            'CDN-Cache-Control': 'max-age=3600', 'Cloudflare-CDN-Cache-Control': 'max-age=3600', 'Vercel-CDN-Cache-Control': 'max-age=3600', 'Surrogate-Control': 'max-age=3600',
+            'CDN-Cache-Control': 'max-age=3600', 'Cloudflare-CDN-Cache-Control': 'max-age=3600', 'Netlify-CDN-Cache-Control': 'max-age=3600', 'Vercel-CDN-Cache-Control': 'max-age=3600', 'Surrogate-Control': 'max-age=3600',
         };
         const kept = { 'Content-Language': 'it', 'X-Keep': 'yes' };
         const after = async (headers: Record<string, string>) => {
@@ -636,8 +638,10 @@ describe("the framework's own request id", () => {
 
 describe.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: a handler that writes to the raw response', (_name, App) => {
     const onError = vi.fn();
+    const onEvent = vi.fn();
     const start = async (fail: (ctx: Koa.Context) => void) => {
         const app = new App();
+        app.on('error', onEvent);
         app.use(createApi().koa.errorHandler({ onError }));
         app.use(async (ctx) => { fail(ctx); throw new Error('boom'); });
         onError.mockClear();
@@ -648,6 +652,8 @@ describe.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: a handler that writes to t
         const send = await start((ctx) => { ctx.res.write('half'); });
         await expect(send('/')).rejects.toThrow();
         expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'boom' }), undefined);
+        await settle();
+        expect(onEvent).not.toHaveBeenCalled(); // Koa has nothing to add
     });
 
     it('and fails after ending it: the answer arrives whole', async () => {
@@ -717,6 +723,74 @@ describe('a client that hangs up is a 400, not our 502', () => {
         expect(await hangUp(await listen(app.callback()), seen)).toMatchObject({ code: 400 });
     });
 
+    /** Sends a whole request and leaves while the handler is still busy. */
+    const leave = async (port: number, seen: HttpError[]): Promise<HttpError | undefined> => {
+        const req = http.request({ port, host: '127.0.0.1', method: 'POST', path: '/', headers: { 'content-type': 'application/json' } });
+        req.on('error', () => undefined);
+        req.end('{"a":1}');
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        req.destroy();
+        await vi.waitFor(() => { expect(seen).toHaveLength(1); });
+        return seen[0];
+    };
+    class APIUserAbortError extends Error {} // OpenAI, Anthropic: no name of its own
+    const cancelled: Record<string, () => Error> = {
+        'fetch()': () => new DOMException('This operation was aborted', 'AbortError'),
+        axios: () => Object.assign(new Error('canceled'), { name: 'CanceledError', code: 'ERR_CANCELED' }),
+        'the SDK of a model': () => new APIUserAbortError('Request was aborted.'),
+        'pipeline(stream, res)': () => Object.assign(new Error('Premature close'), { code: 'ERR_STREAM_PREMATURE_CLOSE' }),
+        'res.sendFile()': () => Object.assign(new Error('Request aborted'), { code: 'ECONNABORTED' }),
+    };
+    /** Reads the body, then fails with `make()` when the connection closes, as a call given that signal does. */
+    const waitFor = (res: { on(event: 'close', listener: () => void): unknown }, make: () => Error) =>
+        new Promise((_resolve, reject) => { res.on('close', () => { reject(make()); }); });
+
+    describe.each(Object.entries(cancelled))('after its body was read, as %s says it', (_how, make) => {
+        it.each([['express 4', express4], ['express 5', express]])('%s', async (_name, create) => {
+            const seen: HttpError[] = [];
+            const { express: adapter } = createApi();
+            const app = create();
+            app.post('/', create.json(), adapter.asyncHandler((_req: Request, res: Response) => waitFor(res, make)));
+            app.use(adapter.errorHandler({ onError: (err) => { seen.push(err); } }));
+            expect(await leave(await listen(app), seen)).toMatchObject({ code: 400 });
+        });
+
+        it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s', async (_name, App) => {
+            const seen: HttpError[] = [];
+            const app = new App();
+            app.use(createApi().koa.errorHandler({ onError: (err) => { seen.push(err); } }));
+            app.use(async (ctx) => { await drain(ctx.req); await waitFor(ctx.res, make); });
+            expect(await leave(await listen(app.callback()), seen)).toMatchObject({ code: 400 });
+        });
+
+        it('fastify 5', async () => {
+            const seen: HttpError[] = [];
+            const app = Fastify();
+            app.setErrorHandler(createApi().fastify.errorHandler({ onError: (err) => { seen.push(err); } }));
+            app.post('/', async (_request, reply) => { await waitFor(reply.raw, make); });
+            await app.ready();
+            expect(await leave(await listen((req, res) => app.routing(req, res)), seen)).toMatchObject({ code: 400 });
+        });
+    });
+
+    it('but the failure of an upstream is one, also when the client has not waited for it', async () => {
+        const seen: HttpError[] = [];
+        const app = Fastify();
+        app.setErrorHandler(createApi().fastify.errorHandler({ onError: (err) => { seen.push(err); } }));
+        app.post('/', async (_request, reply) => { await waitFor(reply.raw, () => Object.assign(new Error('timeout of 80ms exceeded'), { code: 'ECONNABORTED' })); });
+        await app.ready();
+        expect(await leave(await listen((req, res) => app.routing(req, res)), seen)).toMatchObject({ code: 502 });
+    });
+
+    it('hono 5: when the reason of the signal is a text, as on Node', async () => {
+        const seen: HttpError[] = [];
+        const app = new Hono();
+        app.onError(createApi().hono.errorHandler({ onError: (err) => { seen.push(err); } }));
+        app.get('/', (c) => { c.req.raw.signal.throwIfAborted(); return c.text('still there'); });
+        await app.request(new Request('http://localhost/', { signal: AbortSignal.abort('Client connection prematurely closed.') }));
+        expect(seen).toMatchObject([{ code: 400 }]);
+    });
+
     it('fastify 5: while an upstream call is waiting, cancelled with request.signal', async () => {
         const upstream = await listen(() => {});
         const seen: HttpError[] = [];
@@ -738,3 +812,62 @@ describe('a client that hangs up is a 400, not our 502', () => {
         log.mockRestore();
     });
 });
+
+describe('over HTTP/2', () => {
+    /** One request over HTTP/2. `code` is the one that the stream was closed with. */
+    const ask = async (server: http2.Http2Server): Promise<{ status: number | undefined; text: string; code: number }> => {
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        onTestFinished(() => { server.close(); });
+        const client = http2.connect(`http://127.0.0.1:${(server.address() as { port: number }).port}`);
+        onTestFinished(() => { client.destroy(); });
+        const stream = client.request({ ':path': '/' });
+        let status: number | undefined;
+        let text = '';
+        stream.on('response', (headers) => { status = headers[':status']; });
+        stream.on('data', (chunk) => { text += String(chunk); });
+        stream.on('error', () => undefined);
+        await new Promise((resolve) => stream.on('close', resolve));
+        return { status, text, code: stream.rstCode ?? 0 };
+    };
+    // The first two are what the README asks for with a 426. HTTP/2 has none of them, and Node throws after our answer.
+    const ofConnection = ['Upgrade', 'Connection', 'Keep-Alive', 'Proxy-Connection', 'Transfer-Encoding', 'TE', 'HTTP2-Settings'];
+    const upgrade = () => new HttpError(426, { headers: { ...Object.fromEntries(ofConnection.map((name) => [name, 'websocket'])), 'X-Keep': 'yes' } });
+    const unhandled = vi.fn();
+    const onHookError = vi.fn();
+    beforeEach(() => { onHookError.mockClear(); unhandled.mockClear(); process.on('unhandledRejection', unhandled); });
+    afterEach(() => { process.off('unhandledRejection', unhandled); });
+
+    it('fastify 5: the headers of the connection are dropped and reported, and never end the process', async () => {
+        const app = Fastify({ http2: true });
+        app.setErrorHandler(createApi({ onHookError }).fastify.errorHandler(quiet));
+        app.get('/', async () => { throw upgrade(); });
+        await app.ready();
+        expect(await ask(app.server)).toMatchObject({ status: 426, code: 0 });
+        expect(onHookError.mock.calls).toEqual(ofConnection.map((name) => ['headers', new TypeError(`Header "${name}" cannot be sent and was dropped`)]));
+        expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: the same, and half an answer does not look whole', async (_name, App) => {
+        const start = (fail: (ctx: Koa.Context) => void) => {
+            const app = new App();
+            app.silent = true;
+            app.use(createApi({ onHookError }).koa.errorHandler(quiet));
+            app.use(async (ctx) => { fail(ctx); throw upgrade(); });
+            return http2.createServer(app.callback());
+        };
+        expect(await ask(start(() => undefined))).toMatchObject({ status: 426, code: 0 });
+        expect((await ask(start((ctx) => { ctx.res.write('half'); }))).code).toBe(http2.constants.NGHTTP2_INTERNAL_ERROR);
+        expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it('hono 5: the platform tells, on Node, which protocol it is', async () => {
+        const app = new Hono();
+        app.onError(createApi({ onHookError }).hono.errorHandler(quiet));
+        app.get('/', () => { throw upgrade(); });
+        const headers = async (httpVersionMajor: number) => (await app.request('/', {}, { incoming: { httpVersionMajor } })).headers;
+        expect((await headers(1)).get('upgrade')).toBe('websocket');
+        expect((await headers(2)).get('upgrade')).toBeNull();
+        expect((await headers(2)).get('x-keep')).toBe('yes');
+    });
+});
+

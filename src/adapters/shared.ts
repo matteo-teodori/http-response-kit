@@ -47,6 +47,10 @@ export interface Exchange {
     requestId: string | undefined;
     /** The client hung up */
     aborted: boolean | undefined;
+    /** What the calls that this cancels fail with, where it can be any value: a text, for Hono on Node */
+    abortReason?: unknown;
+    /** HTTP/2, which has no headers for the connection */
+    isHttp2?: boolean | undefined;
     /**
      * The status that OUR response already has for this error. Left out for Koa and Hono,
      * which do not use the one set before a failure either.
@@ -71,14 +75,29 @@ export interface ErrorPayload {
     body: ErrorResponse | ProblemDetails;
 }
 
+/**
+ * Whether the error says that somebody cancelled a call or cut a stream. By name, code or class: axios
+ * has a `CanceledError`, the SDKs of OpenAI and Anthropic an `APIUserAbortError`.
+ */
+function isCancelled({ name, code, message, constructor }: ForeignError): boolean {
+    // `res.sendFile()` of Express. For axios the same code is a timeout.
+    if (code === 'ECONNABORTED') return message === 'Request aborted';
+    const names = [name, code, (constructor as { name?: unknown } | undefined)?.name];
+    return names.some((text) => /Abort|Cancel|^(ECONNRESET|EPIPE|ERR_STREAM_PREMATURE_CLOSE)$/.test(String(text)));
+}
+
+/** What fails because the client did not wait: nobody's mistake, and nothing for the error log. */
+const CLIENT_LEFT = 'Request aborted by the client';
+
 /** Applies the rule of `errors/own-status`, with the two proofs that only an adapter has. */
 function readError(err: unknown, exchange: Exchange): HttpError {
     if (HttpError.isHttpError(err)) {
         return err;
     }
     const error = Object(err) as ForeignError;
-    if (exchange.aborted && (error.name === 'AbortError' || error.code === 'ECONNRESET')) {
-        return wrapError(err, 400, { message: 'Request aborted by the client' });
+    const { aborted, abortReason } = exchange;
+    if (aborted && (isCancelled(error) || (abortReason !== undefined && [err, error.cause].includes(abortReason)))) {
+        return wrapError(err, 400, { message: CLIENT_LEFT });
     }
     if (declaredStatus(err) === undefined) {
         const claimed = claimedStatus(err);
@@ -118,7 +137,7 @@ function delayOf(error: HttpError, exchange: Exchange): number | Date | undefine
 const ABANDONED_HEADERS = [
     'content-encoding', 'content-length', 'transfer-encoding', 'trailer', 'content-disposition', 'etag', 'last-modified',
     'content-digest', 'repr-digest', 'digest', 'content-md5',
-    'expires', 'cdn-cache-control', 'cloudflare-cdn-cache-control', 'vercel-cdn-cache-control', 'surrogate-control',
+    'expires', 'cdn-cache-control', 'cloudflare-cdn-cache-control', 'netlify-cdn-cache-control', 'vercel-cdn-cache-control', 'surrogate-control',
 ];
 
 /**
@@ -146,6 +165,12 @@ function dropAbandonedHeaders(exchange: Exchange): void {
 function isSendableHeader(name: string, value: string): boolean {
     return /^[\w!#$%&'*+.^`|~-]+$/.test(name) && /^[\t\x20-\x7e\x80-\xff]*$/.test(value);
 }
+
+/**
+ * The headers of an HTTP/1.1 connection (RFC 9113 §8.2.2). In HTTP/2 Node throws on them while it writes
+ * the answer: no error handler sees that, and the process ends.
+ */
+const CONNECTION_HEADERS = /^(connection|http2-settings|keep-alive|proxy-connection|te|transfer-encoding|upgrade)$/i;
 
 /** For a kit without `onHookError`. Only the stack: an HTTP client's error also shows the request, token included. */
 const toConsole = (hook: string, cause: unknown): void =>
@@ -189,7 +214,7 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
 
     // Unexpected is a 5xx, and also the failure that comes after the handler has set a 4xx.
     const isUnexpected =
-        error.isServerError() || (error !== err && claimedStatus(err) !== error.code && !exchange.aborted);
+        error.isServerError() || (error !== err && claimedStatus(err) !== error.code && error.message !== CLIENT_LEFT);
     const log = (): void => {
         if (isUnexpected) notify(() => exchange.log(error), (cause) => report('onError', cause));
     };
@@ -205,7 +230,7 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
     dropAbandonedHeaders(exchange);
     const own = { ...error.getHeaders(), ...(delay !== undefined && { 'Retry-After': formatRetryAfter(delay) }) };
     const headers = Object.entries(own).filter(([name, value]) => {
-        if (isSendableHeader(name, value)) return true;
+        if (isSendableHeader(name, value) && !(exchange.isHttp2 && CONNECTION_HEADERS.test(name))) return true;
         // A translated text is enough: Node would throw, and a 401 become its 500.
         report('headers', new TypeError(`Header ${JSON.stringify(name)} cannot be sent and was dropped`));
         return false;
