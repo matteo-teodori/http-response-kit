@@ -15,6 +15,7 @@ const onPackage = (name: string, extension: string) => ({
         name,
         include: ['tests/**/*.test.ts'],
         exclude: ['tests/docs.test.ts'], // it reads the sources
+        testTimeout: 30_000,
         server: { deps: { external: [/\/dist\//] } },
     },
 });

@@ -8,6 +8,7 @@ import diagnostics from 'node:diagnostics_channel';
 import http from 'node:http';
 import http2 from 'node:http2';
 import net from 'node:net';
+import { text } from 'node:stream/consumers';
 import basicAuth from '@fastify/basic-auth';
 import rateLimit from '@fastify/rate-limit';
 import { bodyParser } from '@koa/bodyparser';
@@ -760,16 +761,21 @@ it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: a bare status, as router.allowed
 });
 
 describe('a client that hangs up is a 400, not our 502', () => {
-    /** Sends half a request and leaves. The result is what onError was told. */
-    const hangUp = async (port: number, seen: HttpError[]): Promise<HttpError | undefined> => {
+    /** A handler calls it when it has begun: from then on the client may leave. */
+    let begun = () => {};
+    /** Sends a request and leaves while the handler is busy. The result is what onError was told. */
+    const leave = async (port: number, seen: HttpError[], request: string): Promise<HttpError | undefined> => {
+        const isBusy = new Promise<void>((resolve) => { begun = resolve; });
         const socket = net.connect(port, '127.0.0.1');
-        socket.write('POST / HTTP/1.1\r\nHost: a\r\nContent-Type: text/x\r\nContent-Length: 500\r\n\r\nhalf');
-        await new Promise((resolve) => setTimeout(resolve, 60));
+        socket.write(`POST / HTTP/1.1\r\nHost: a\r\n${request}`);
+        await isBusy;
         socket.destroy();
-        await vi.waitFor(() => { expect(seen).toHaveLength(1); });
+        await vi.waitFor(() => { expect(seen).toHaveLength(1); }, { timeout: 20_000 });
         return seen[0];
     };
-    const drain = async (body: AsyncIterable<unknown>) => { for await (const _chunk of body) { /* only wait for the end */ } };
+    const half = 'Content-Type: text/x\r\nContent-Length: 500\r\n\r\nhalf';
+    const whole = 'Content-Type: application/json\r\nContent-Length: 7\r\n\r\n{"a":1}';
+    const drain = async (body: AsyncIterable<unknown>) => { for await (const _chunk of body) begun(); };
 
     it.each([['express 4', express4], ['express 5', express]])('%s: while its body is read', async (_name, create) => {
         const { express: adapter } = createApi();
@@ -778,7 +784,7 @@ describe('a client that hangs up is a 400, not our 502', () => {
             const app = create();
             app.post('/', adapter.asyncHandler(handler));
             app.use(adapter.errorHandler({ onError: (err) => { seen.push(err); } }));
-            return hangUp(await listen(app), seen);
+            return leave(await listen(app), seen, half);
         };
         expect(await told(drain)).toMatchObject({ code: 400, message: 'Request aborted by the client' });
         // But not whatever fails after that: a bug is still a bug.
@@ -792,19 +798,9 @@ describe('a client that hangs up is a 400, not our 502', () => {
         app.silent = true;
         app.use(createApi().koa.errorHandler({ onError: (err) => { seen.push(err); } }));
         app.use((ctx) => drain(ctx.req));
-        expect(await hangUp(await listen(app.callback()), seen)).toMatchObject({ code: 400 });
+        expect(await leave(await listen(app.callback()), seen, half)).toMatchObject({ code: 400 });
     });
 
-    /** Sends a whole request and leaves while the handler is still busy. */
-    const leave = async (port: number, seen: HttpError[]): Promise<HttpError | undefined> => {
-        const req = http.request({ port, host: '127.0.0.1', method: 'POST', path: '/', headers: { 'content-type': 'application/json' } });
-        req.on('error', () => undefined);
-        req.end('{"a":1}');
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        req.destroy();
-        await vi.waitFor(() => { expect(seen).toHaveLength(1); });
-        return seen[0];
-    };
     class APIUserAbortError extends Error {} // OpenAI, Anthropic: no name of its own
     const cancelled: Record<string, () => Error> = {
         'fetch()': () => new DOMException('This operation was aborted', 'AbortError'),
@@ -813,9 +809,9 @@ describe('a client that hangs up is a 400, not our 502', () => {
         'pipeline(stream, res)': () => Object.assign(new Error('Premature close'), { code: 'ERR_STREAM_PREMATURE_CLOSE' }),
         'res.sendFile()': () => Object.assign(new Error('Request aborted'), { code: 'ECONNABORTED' }),
     };
-    /** Reads the body, then fails with `make()` when the connection closes, as a call given that signal does. */
+    /** Fails with `make()` when the connection closes, as a call given that signal does. */
     const waitFor = (res: { on(event: 'close', listener: () => void): unknown }, make: () => Error) =>
-        new Promise((_resolve, reject) => { res.on('close', () => { reject(make()); }); });
+        new Promise((_resolve, reject) => { res.on('close', () => { reject(make()); }); begun(); });
 
     describe.each(Object.entries(cancelled))('after its body was read, as %s says it', (_how, make) => {
         it.each([['express 4', express4], ['express 5', express]])('%s', async (_name, create) => {
@@ -824,15 +820,15 @@ describe('a client that hangs up is a 400, not our 502', () => {
             const app = create();
             app.post('/', create.json(), adapter.asyncHandler((_req: Request, res: Response) => waitFor(res, make)));
             app.use(adapter.errorHandler({ onError: (err) => { seen.push(err); } }));
-            expect(await leave(await listen(app), seen)).toMatchObject({ code: 400 });
+            expect(await leave(await listen(app), seen, whole)).toMatchObject({ code: 400 });
         });
 
         it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s', async (_name, App) => {
             const seen: HttpError[] = [];
             const app = new App();
             app.use(createApi().koa.errorHandler({ onError: (err) => { seen.push(err); } }));
-            app.use(async (ctx) => { await drain(ctx.req); await waitFor(ctx.res, make); });
-            expect(await leave(await listen(app.callback()), seen)).toMatchObject({ code: 400 });
+            app.use(async (ctx) => { await text(ctx.req); await waitFor(ctx.res, make); });
+            expect(await leave(await listen(app.callback()), seen, whole)).toMatchObject({ code: 400 });
         });
 
         it('fastify 5', async () => {
@@ -841,7 +837,7 @@ describe('a client that hangs up is a 400, not our 502', () => {
             app.setErrorHandler(createApi().fastify.errorHandler({ onError: (err) => { seen.push(err); } }));
             app.post('/', async (_request, reply) => { await waitFor(reply.raw, make); });
             await app.ready();
-            expect(await leave(await listen((req, res) => app.routing(req, res)), seen)).toMatchObject({ code: 400 });
+            expect(await leave(await listen((req, res) => app.routing(req, res)), seen, whole)).toMatchObject({ code: 400 });
         });
     });
 
@@ -851,7 +847,7 @@ describe('a client that hangs up is a 400, not our 502', () => {
         app.setErrorHandler(createApi().fastify.errorHandler({ onError: (err) => { seen.push(err); } }));
         app.post('/', async (_request, reply) => { await waitFor(reply.raw, () => Object.assign(new Error('timeout of 80ms exceeded'), { code: 'ECONNABORTED' })); });
         await app.ready();
-        expect(await leave(await listen((req, res) => app.routing(req, res)), seen)).toMatchObject({ code: 502 });
+        expect(await leave(await listen((req, res) => app.routing(req, res)), seen, whole)).toMatchObject({ code: 502 });
     });
 
     it('hono 5: when the reason of the signal is a text, as on Node', async () => {
@@ -864,14 +860,14 @@ describe('a client that hangs up is a 400, not our 502', () => {
     });
 
     it('fastify 5: while an upstream call is waiting, cancelled with request.signal', async () => {
-        const upstream = await listen(() => {});
+        const upstream = await listen(() => { begun(); });
         const seen: HttpError[] = [];
         const app = Fastify();
         app.setErrorHandler(createApi().fastify.errorHandler({ onError: (err) => { seen.push(err); } }));
         app.addContentTypeParser('text/x', (_request, payload, done) => { done(null, payload); });
         app.post('/', async (request) => { await fetch(`http://127.0.0.1:${upstream}`, { signal: request.signal }); });
         await app.ready();
-        expect(await hangUp(await listen((req, res) => app.routing(req, res)), seen)).toMatchObject({ code: 400 });
+        expect(await leave(await listen((req, res) => app.routing(req, res)), seen, half)).toMatchObject({ code: 400 });
     });
 
     it('hono 5: a call cancelled with the signal of the request, which is nothing to log', async () => {
