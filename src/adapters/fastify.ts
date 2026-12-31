@@ -50,7 +50,9 @@ export interface FastifyLikeReply {
     raw?: {
         headersSent?: boolean;
         removeHeader(name: string): unknown;
+        getHeaderNames?(): string[];
         writeHead?(status: number, headers: Record<string, any> | undefined): unknown;
+        write?(chunk: any): unknown;
         end?(body: string): unknown;
     };
 }
@@ -138,6 +140,19 @@ function statusOf(reply: FastifyLikeReply, error: ForeignError): number | undefi
     return [status, statusCode, 500].some((code) => Number(code) === reply.statusCode) ? undefined : reply.statusCode;
 }
 
+/** Makes the next answer that `raw` is told to write the one that `write` writes, and those after it nothing. */
+function replaceAnswer(raw: NonNullable<FastifyLikeReply['raw']>, write: () => void): void {
+    const original = { writeHead: raw.writeHead, write: raw.write, end: raw.end };
+    const nothing = { writeHead: () => raw, write: () => true, end: () => raw };
+    const end = () => {
+        Object.assign(raw, original);
+        write();
+        // Nor may an answer that fails after it cut it: Fastify destroys the response then.
+        return Object.assign(raw, nothing, { destroy: () => raw });
+    };
+    Object.assign(raw, nothing, { end });
+}
+
 /** Sends the error, whoever found it */
 function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeReply, options: AdapterOptions): void {
     const { raw, send } = reply;
@@ -178,20 +193,29 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
     reply.serializer?.(serialize);
 
     // An `onSend` hook that fails on every answer, such as that of a session whose store is down, fails on
-    // ours too, and Fastify then sends the text of that failure. It does so with `send(error)`: ours leaves
-    // instead, past the hooks and as it is now: a `preSerialization` hook can add what JSON cannot carry.
+    // ours too, and Fastify then writes the text of that failure. It starts with `send(error)`: what it writes
+    // from there on is ours, as it is now, because a `preSerialization` hook can add what JSON cannot carry.
+    // It is not written at once, because Fastify has to reach its last step. A handler that does not return
+    // its `reply.send()` has two answers on the way, and the second one to fail would end the process.
     const headers = reply.getHeaders?.();
     const text = serialize(payload.body);
     if (raw?.writeHead) { // not in the mock of a unit test, which looks at its own `send`
         reply.send = (body) => {
-            if (!isError(body) || raw.headersSent) return send.call(reply, body);
-            try {
-                raw.writeHead?.(payload.status, headers);
-            } catch {
-                // The failure was a header of the application that Node refuses.
-                raw.writeHead?.(payload.status, { ...payload.headers, 'content-type': payload.contentType });
+            if (isError(body) && !raw.headersSent) {
+                replaceAnswer(raw, () => {
+                    // What is there by now belongs to the text of the failure, or is in `headers` too.
+                    raw.getHeaderNames?.().forEach((name) => raw.removeHeader(name));
+                    const own = { 'content-type': payload.contentType, 'content-length': new TextEncoder().encode(text).length };
+                    try {
+                        raw.writeHead?.(payload.status, { ...headers, ...own });
+                    } catch {
+                        // The failure was a header of the application that Node refuses.
+                        raw.writeHead?.(payload.status, { ...payload.headers, ...own });
+                    }
+                    raw.end?.(text);
+                });
             }
-            return raw.end?.(text);
+            return send.call(reply, body);
         };
     }
     reply.send(payload.body);

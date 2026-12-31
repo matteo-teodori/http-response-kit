@@ -8,13 +8,15 @@ import diagnostics from 'node:diagnostics_channel';
 import http from 'node:http';
 import http2 from 'node:http2';
 import net from 'node:net';
+import { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
+import { gzipSync } from 'node:zlib';
 import basicAuth from '@fastify/basic-auth';
 import rateLimit from '@fastify/rate-limit';
 import { bodyParser } from '@koa/bodyparser';
 import express from 'express';
 import createError from 'http-errors';
-import Fastify, { type FastifyServerOptions } from 'fastify';
+import Fastify, { type FastifyServerOptions, type onSendAsyncHookHandler, type onSendHookHandler } from 'fastify';
 import { Hono } from 'hono';
 import { bearerAuth } from 'hono/bearer-auth';
 import { bodyLimit } from 'hono/body-limit';
@@ -989,6 +991,17 @@ describe('over HTTP/2', () => {
         expect(unhandled).not.toHaveBeenCalled();
     });
 
+    it('fastify 5: an answer that fails after ours does not cut it', async () => {
+        const app = Fastify({ http2: true });
+        app.setErrorHandler(createApi().fastify.errorHandler(quiet));
+        app.addHook('onSend', async () => { await settle(); throw new Error('the store is down'); });
+        app.get('/', async (_request, reply) => { reply.send({ id: 1 }); }); // without `return` there are two
+        await app.ready();
+        const { status, text, code } = await ask(app.server);
+        expect([status, JSON.parse(text).status_code, code]).toEqual([500, 500, http2.constants.NGHTTP2_NO_ERROR]);
+        expect(unhandled).not.toHaveBeenCalled();
+    });
+
     it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: the same, and half an answer does not look whole', async (_name, App) => {
         const start = (fail: (ctx: Koa.Context) => void) => {
             const app = new App();
@@ -1064,6 +1077,65 @@ describe('fastify 5: an answer that a hook refuses', () => {
         expect([res.statusCode, res.json()]).toEqual([404, expect.objectContaining({ success: false, error: expect.objectContaining({ message: 'No such user' }) })]);
     });
 
+    it.each<[string, (failure: () => Error | undefined) => onSendAsyncHookHandler | onSendHookHandler]>([
+        ['rejects', (failure) => async () => { await settle(); const err = failure(); if (err) throw err; }],
+        ['calls back', (failure) => (_request, _reply, payload, done) => { setImmediate(() => { const err = failure(); if (err) done(err); else done(null, payload); }); }],
+    ])('also when a handler that does not return its `reply.send()` has a second answer on the way: the hook %s', async (_how, hook) => {
+        const app = start();
+        let failures = 0;
+        app.addHook('onSend', hook(() => (failures-- > 0 ? new Error('connect ECONNREFUSED secret:6379') : undefined)) as onSendAsyncHookHandler);
+        app.get('/created', async (_request, reply) => { reply.code(201).send({ id: 1 }); });
+        app.get('/late', async (_request, reply) => { reply.send({ id: 1 }); throw HttpError.notFound('No such order'); });
+        // Vitest has a listener of its own, which fails the run without saying where.
+        const [uncaught, before] = [vi.fn(), process.listeners('uncaughtException')];
+        process.removeAllListeners('uncaughtException').on('uncaughtException', uncaught).on('unhandledRejection', uncaught);
+        onTestFinished(() => {
+            process.off('uncaughtException', uncaught).off('unhandledRejection', uncaught);
+            for (const listener of before) process.on('uncaughtException', listener);
+        });
+        await app.ready();
+        const send = await serve((req, res) => { app.routing(req, res); });
+        // The last time the store is back for the last of the four runs: what comes after ours is then not a failure.
+        for (const [url, status, times] of [['/created', 500, 99], ['/late', 404, 99], ['/created', 500, 3]] as const) {
+            failures = times;
+            const res = await send(url);
+            for (let i = 0; i < 10; i++) await settle(); // for the second one
+            expect([res.status, res.json], url).toEqual([status, expect.objectContaining({ success: false, status_code: status })]);
+            expect(res.text, url).not.toContain('secret');
+        }
+        expect(uncaught.mock.calls).toEqual([]);
+    });
+
+    it('whole, when a hook streams it, as compression does, and a second answer fails in the meantime', async () => {
+        const gate = () => { let open = () => {}; const opened = new Promise<void>((resolve) => { open = resolve; }); return { open, opened }; };
+        const [begun, failed, done] = [gate(), gate(), gate()];
+        const app = start();
+        app.addHook('onSend', async (_request, _reply, payload) => {
+            if (payload === '{"id":1}') throw new Error('secret store');
+            // What Fastify sends when the handler has not returned its `reply.send()`, and then the text of its failure.
+            if (payload === undefined) { await begun.opened; setImmediate(failed.open); throw new Error('secret store'); }
+            if (String(payload).includes('secret')) { await done.opened; return payload; }
+            return Readable.from((async function* () { yield '{"ours":'; begun.open(); await failed.opened; yield 'true}'; setImmediate(done.open); })());
+        });
+        app.get('/', async (_request, reply) => { reply.send({ id: 1 }); });
+        await app.ready();
+        expect(await (await serve((req, res) => { app.routing(req, res); }))('/')).toMatchObject({ status: 500, text: '{"ours":true}' });
+        await settle();
+    });
+
+    it('as it is, also when the hook works again and the next one compresses what Fastify had to say', async () => {
+        const app = start();
+        let saves = 0;
+        app.addHook('onSend', async (_request, _reply, payload) => { if (++saves <= 2) throw new Error('secret store'); return payload; });
+        app.addHook('onSend', async (_request, reply, payload) => { reply.header('content-encoding', 'gzip'); return Readable.from([gzipSync(payload as string)]); });
+        app.get('/', async () => ({ ok: true }));
+        await app.ready();
+        const res = await (await serve((req, res) => { app.routing(req, res); }))('/');
+        expect(saves).toBe(3);
+        expect(res).toMatchObject({ status: 500, json: { success: false, status_code: 500 } });
+        expect(res.headers.get('content-length')).toBe(String(res.text.length));
+    });
+
     it('nor does a header of the application that Node refuses end the process or the contract', async () => {
         const app = start();
         app.get('/ok', async (_request, reply) => { reply.header('x-name', 'Łukasz'); return {}; });
@@ -1086,7 +1158,7 @@ describe.each([['express 4', express4], ['express 5', express]])('%s: what Expre
         const { express: adapter } = createApi();
         for (const options of [{ onError }, {}]) {
             const app = create().set('env', 'production');
-            app.get('/', (_req, res) => { res.write('half'); throw new Error('disk failure'); });
+            app.get('/', (_req, res) => { res.set('ETag', '"v1"').write('half'); throw new Error('disk failure'); });
             app.use(adapter.errorHandler(options));
             await expect((await serve(app))('/')).rejects.toThrow();
         }
