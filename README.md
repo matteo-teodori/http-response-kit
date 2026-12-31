@@ -514,21 +514,23 @@ The kit shapes the body, and only the error adapters touch the response. `create
 `status_code: 201` in the body, not on the wire:
 
 ```typescript
-res.status(201).json(api.created(user));   // Express
-reply.code(201).send(api.created(user));   // Fastify
-c.json(api.created(user), 201);            // Hono
+res.status(201).json(kit.created(user));                // Express
+reply.code(201).send(kit.created(user));                // Fastify
+ctx.status = 201; ctx.body = kit.created(user);         // Koa
+c.json(kit.created(user), 201);                         // Hono
 ```
 
-204, 205 and 304 carry **no HTTP body at all**. `kit.noContent()` and `kit.notModified()`
-omit `data`, but whether a body is sent is the transport's job, so end these responses
-without one:
+204, 205 and 304 carry **no HTTP body at all**, not even `kit.noContent()`:
 
 ```typescript
-res.status(204).end();   // not res.status(204).json(api.noContent())
+res.status(204).end();     // Express
+reply.code(204).send();    // Fastify
+ctx.status = 204;          // Koa
+c.body(null, 204);         // Hono
 ```
 
-Mainstream frameworks (Express, Fastify, Koa, Hono, raw Node) strip a 204/304 body
-automatically, but making it explicit keeps you correct on any transport.
+Node drops the body of a 204 or a 304. The `Response` of Fetch refuses it: with Hono on Workers
+or Deno, `c.json(kit.noContent(), 204)` ends as a 500.
 
 ## Request correlation
 
