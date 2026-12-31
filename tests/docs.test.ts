@@ -4,11 +4,11 @@
  * declared for it below. Anything else that fails here fails for whoever pastes the block.
  */
 import { describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import ts from 'typescript';
 
-// What TypeScript and the pattern below expect, on Windows too: `/` in paths and `\n` at the end of lines.
+// `/` in paths and `\n` at the end of lines, on Windows too: the patterns below expect them.
 const root = resolve(__dirname, '..').replaceAll('\\', '/');
 const read = (path: string) => readFileSync(`${root}/${path}`, 'utf8').replaceAll('\r\n', '\n');
 
@@ -68,42 +68,36 @@ const blocks = [
     ...sources.flatMap((file) => blocksOf(`src/${file}`, read(`src/${file}`).replace(/^ *\* ?/gm, ''))),
 ];
 
-/** Virtual files next to the sources, so that modules resolve as they do for them */
-const files = new Map(blocks.map(({ code }, i) => [`${root}/tests/docs-block-${i}.ts`, code]));
-files.set(`${root}/tests/docs-ambient.d.ts`, AMBIENT);
+/** One file for each block, where the packages of the frameworks resolve and git does not look */
+const folder = `${root}/node_modules/.cache/docs`;
+rmSync(folder, { recursive: true, force: true });
+mkdirSync(folder, { recursive: true });
+blocks.forEach(({ code }, i) => { writeFileSync(`${folder}/block-${i}.ts`, code); });
+writeFileSync(`${folder}/ambient.d.ts`, AMBIENT);
+writeFileSync(`${folder}/tsconfig.json`, JSON.stringify({
+    extends: `${root}/tsconfig.json`,
+    compilerOptions: { rootDir: root, noEmit: true, noUnusedLocals: false, noUnusedParameters: false, noImplicitReturns: false },
+    include: ['*.ts'],
+    exclude: [],
+}));
 
-const { options } = ts.parseJsonConfigFileContent(JSON.parse(read('tsconfig.json')), ts.sys, root);
-Object.assign(options, {
-    noEmit: true,
-    declaration: false,
-    declarationMap: false,
-    noUnusedLocals: false,
-    noUnusedParameters: false,
-    noImplicitReturns: false,
-    paths: {
-        'http-response-kit': [`${root}/src/index.ts`],
-        'http-response-kit/schemas': [`${root}/src/schemas/index.ts`],
-        'http-response-kit/context': [`${root}/src/context.ts`],
-        'http-response-kit/*': [`${root}/src/adapters/*.ts`],
-    },
-});
-const host = ts.createCompilerHost(options);
-const { fileExists, readFile, getSourceFile } = host;
-host.fileExists = (path) => files.has(path) || fileExists(path);
-host.readFile = (path) => files.get(path) ?? readFile(path);
-host.getSourceFile = (path, version) => {
-    const code = files.get(path);
-    return code === undefined ? getSourceFile(path, version) : ts.createSourceFile(path, code, version);
-};
-const program = ts.createProgram([...files.keys()], options, host);
+// The command and not the API, which changes with the major versions of TypeScript.
+const tsc = spawnSync(process.execPath, [`${root}/node_modules/typescript/bin/tsc`, '-p', folder, '--pretty', 'false'], { encoding: 'utf8' });
+/** `.../block-3.ts(12,5): error TS2345: ...`. The lines that follow are indented. */
+const errors = tsc.stdout.split(/\r?\n(?=\S)/).map((error) => error.trimEnd()).filter(Boolean);
 
 describe('documentation', () => {
-    it.each(blocks.map(({ name }, i) => [name, i] as const))('%s compiles', (_name, i) => {
-        const file = program.getSourceFile([...files.keys()][i]!)!;
-        const errors = [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)].map(({ start = 0, messageText }) => {
-            const line = file.text.slice(file.text.lastIndexOf('\n', start) + 1).split('\n')[0]!.trim();
-            return `${line}\n    ${ts.flattenDiagnosticMessageText(messageText, '\n    ')}`;
+    it('is read by the compiler', () => {
+        // One that does not start, or complains about something else, must not pass for "no errors".
+        expect(tsc.stderr + errors.filter((error) => !/\/block-\d+\.ts\(/.test(error)).join('\n')).toBe('');
+        expect(tsc.status === 0).toBe(errors.length === 0);
+    });
+
+    it.each(blocks.map((block, i) => ({ ...block, i })))('$name compiles', ({ code, i }) => {
+        const own = errors.flatMap((error) => {
+            const [, line, message] = new RegExp(`/block-${i}\\.ts\\((\\d+),\\d+\\): (.*)`, 's').exec(error) ?? [];
+            return message === undefined ? [] : [`${code.split('\n')[Number(line) - 1]!.trim()}\n    ${message}`];
         });
-        expect(errors).toEqual([]);
+        expect(own).toEqual([]);
     });
 });

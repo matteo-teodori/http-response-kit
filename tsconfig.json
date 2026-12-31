@@ -23,6 +23,12 @@
         "noImplicitReturns": true,
         "noFallthroughCasesInSwitch": true,
         "moduleResolution": "bundler",
+        "paths": {
+            "http-response-kit": ["./src/index.ts"],
+            "http-response-kit/schemas": ["./src/schemas/index.ts"],
+            "http-response-kit/context": ["./src/context.ts"],
+            "http-response-kit/*": ["./src/adapters/*.ts"]
+        },
         "esModuleInterop": true,
         "skipLibCheck": true,
         "forceConsistentCasingInFileNames": true,
