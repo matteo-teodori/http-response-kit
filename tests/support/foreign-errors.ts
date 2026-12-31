@@ -79,6 +79,12 @@ export const refused: ForeignCase[] = [
     { what: 'createError(502, superagentError), a plain Error', make: async () => createError(502, await askUpstream(401, '{}') as Error), status: 500 },
     { what: 'superagent on an unreadable 400: a SyntaxError with a piece of the body', make: () => askUpstream(400, 'secret-db-7 is down'), status: 500 },
     { what: 'an `expose` that is not a boolean', make: () => Object.assign(new Error('secret'), { status: 404, expose: 'public' }), status: 500 },
+    // A 400 is what frameworks give to a body or a URL that does not parse: each has its own marks, and these are not enough.
+    { what: 'an SDK error for a 400', make: () => Object.assign(new Error('secret'), { statusCode: 400 }), status: 500 },
+    { what: 'an SDK error for a 400, with the body of the answer', make: () => Object.assign(new Error('secret'), { status: 400, body: '{"error":"secret"}' }), status: 500 },
+    { what: 'a SyntaxError with the 401 of an upstream', make: () => Object.assign(new SyntaxError('secret'), { statusCode: 401 }), status: 500 },
+    { what: 'a SyntaxError with the 401 of an upstream and its body', make: () => Object.assign(new SyntaxError('secret'), { status: 401, body: 'secret' }), status: 500 },
+    { what: 'a URIError with the 401 of an upstream', make: () => Object.assign(new URIError('secret'), { status: 401 }), status: 500 },
     { what: 'our own fetch wrapper', make: () => Object.assign(new Error('secret'), { status: 401, statusCode: 401 }), status: 500 },
     { what: 'the members of an HttpError on another Error: it has none of its methods', make: () => Object.assign(new Error('secret'), HttpError.conflict('secret')), status: 500 },
     { what: 'the JSON error of another Fastify service, copied', make: () => Object.assign(new Error('secret'), { statusCode: 401, code: 'FST_JWT_NO_AUTHORIZATION_IN_HEADER' }), status: 500 },

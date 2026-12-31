@@ -289,7 +289,7 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
 
 it.each([
     ['no-store', true], ['no-cache', true], ['private', true], ['max-age=0, must-revalidate', true], ['public, max-age=0', true],
-    ['private, max-age=3600', false], ['public', false], ['max-age=0, s-maxage=60', false], ['max-age=0, stale-if-error=60', false],
+    ['private, max-age=3600', false], ['public', false], ['max-age=0, s-maxage="60"', false], ['max-age=0, stale-if-error=60', false],
 ])('an error keeps `Cache-Control: %s`: %s', async (policy, isKept) => {
     const send = await frameworks['express 5']!({ fail: (setHeader) => { setHeader('Cache-Control', policy); throw HttpError.notFound(); } });
     expect((await send('/fail')).headers.get('cache-control')).toBe(isKept ? policy : null);
@@ -337,9 +337,10 @@ const post = (body: string, type = 'application/json'): RequestInit => ({ method
 
 describe("the framework's own errors keep their status", () => {
     describe.each([['express 4', express4], ['express 5', express]])('%s', (_name, create) => {
-        it('a bad body, a body too large, a parameter that does not decode', async () => {
+        it('a bad body, a body too large, a parameter that does not decode, a file that is not there', async () => {
             const app = create();
             app.use(create.json({ limit: 100 }));
+            app.get('/file', (_req, res) => { res.sendFile('/srv/secret/a.png'); });
             app.post('/', (_req, res) => { res.json({}); });
             app.get('/items/:id', (_req, res) => { res.json({}); });
             app.use(createApi().express.errorHandler(quiet));
@@ -347,6 +348,7 @@ describe("the framework's own errors keep their status", () => {
             expect((await send('/', post('{"a":'))).status).toBe(400);
             expect((await send('/', post(JSON.stringify({ a: 'x'.repeat(200) })))).status).toBe(413);
             expect((await send('/items/%ff')).status).toBe(400);
+            expect(await send('/file')).toMatchObject({ status: 404, text: expect.not.stringContaining('secret') });
         });
     });
 
@@ -770,12 +772,18 @@ describe('a client that hangs up is a 400, not our 502', () => {
     const drain = async (body: AsyncIterable<unknown>) => { for await (const _chunk of body) { /* only wait for the end */ } };
 
     it.each([['express 4', express4], ['express 5', express]])('%s: while its body is read', async (_name, create) => {
-        const seen: HttpError[] = [];
         const { express: adapter } = createApi();
-        const app = create();
-        app.post('/', adapter.asyncHandler((req: Request) => drain(req)));
-        app.use(adapter.errorHandler({ onError: (err) => { seen.push(err); } }));
-        expect(await hangUp(await listen(app), seen)).toMatchObject({ code: 400 });
+        const told = async (handler: (req: Request) => Promise<void>) => {
+            const seen: HttpError[] = [];
+            const app = create();
+            app.post('/', adapter.asyncHandler(handler));
+            app.use(adapter.errorHandler({ onError: (err) => { seen.push(err); } }));
+            return hangUp(await listen(app), seen);
+        };
+        expect(await told(drain)).toMatchObject({ code: 400, message: 'Request aborted by the client' });
+        // But not whatever fails after that: a bug is still a bug.
+        const bug = (req: Request) => drain(req).catch(() => { throw new TypeError('order is undefined'); });
+        expect(await told(bug)).toMatchObject({ code: 500, message: 'order is undefined' });
     });
 
     it('koa 3: while its body is read', async () => {
