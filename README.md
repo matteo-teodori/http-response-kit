@@ -728,7 +728,9 @@ if clients, tests or alerts depend on them. Then
 - delete `isDevelopment: process.env.NODE_ENV === 'development'`, which this page used to show;
 - on Koa and Hono, register the new not-found handler;
 - check that a `responseTransformer` returns new objects and does not edit class instances,
-  and that a `metadataSanitizer` does not expect them: a date is a string there.
+  and that a `metadataSanitizer` does not expect them: a date is a string there;
+- if `deepCamel` (under [Configuration](#configuration)) has to rename the keys of ORM entities
+  too, as it did in 2.1, give it `JSON.parse(JSON.stringify(r.data))`.
 
 **From 1.x.** The changelog has the guide, under 2.0.0.
 

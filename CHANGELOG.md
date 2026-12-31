@@ -64,6 +64,8 @@ The text of an error that declares itself a 4xx, or public with `expose: true`, 
 - **`casing: 'camel'`**: `additionalFields` can no longer replace `statusCode`, `requestId` or `retryAfter`.
 - **A hook that returns something unusable** is ignored, where it put `"message": null` or an empty object in the answer. So is a `responseTransformer` that puts a cycle into an error.
 - **A thrown plain object** shows the generic text on a 4xx, where it showed `[object Object]`.
+- **A 4xx of the kit after `ctx.throw(err)`**, which is `createError(err)` of http-errors, keeps its text and its `metadata`. It had no `status`, so http-errors took it for a 500, and both were hidden.
+- **A `responseTransformer` that renames keys**, such as `deepCamel` in the README, no longer reaches into class instances. With entities like those of TypeORM, clients get `first_name` again, as in 2.0.0, where 2.1.0 sent `firstName`. To rename those too, give it what JSON shows: `deepCamel(JSON.parse(JSON.stringify(r.data)))`.
 - **Fastify with the published schemas** no longer drops `metadata`, pagination, extensions and the members that you add to a validation issue. The adapter's answers do not pass through the response schema of the route, nor through a custom `setReplySerializer`.
 
 ### Headers that change
