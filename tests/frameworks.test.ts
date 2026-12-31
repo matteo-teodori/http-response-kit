@@ -223,6 +223,16 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
         expect(onHookError).toHaveBeenCalledTimes(3);
     });
 
+    it('drops a header when Node would refuse it, and only then', async () => {
+        const isRefused = (value: string) => { try { http.validateHeaderValue('x', value); return false; } catch { return true; } };
+        const values = [0x01, 0x09, 0x1f, 0x7e, 0x7f, 0x80, 0xe9, 0xff, 0x100, 0x20ac].map((code) => `a${String.fromCharCode(code)}b`);
+        const headers = Object.fromEntries(values.map((value, i) => [`X-${i}`, value]));
+        const send = await start({ config: { onHookError: () => undefined }, fail: () => { throw new HttpError(401, { headers }); } });
+        const res = await send('/fail');
+        expect(res.status).toBe(401);
+        expect(values.map((_value, i) => res.headers.get(`x-${i}`) === null)).toEqual(values.map(isRefused));
+    });
+
     it('removes the headers of the answer that was not given', async () => {
         const promised = {
             'Content-Encoding': 'br', 'Content-Length': '3', 'Transfer-Encoding': 'chunked', Trailer: 'Server-Timing',
