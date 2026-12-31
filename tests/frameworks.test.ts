@@ -940,3 +940,14 @@ describe.each([['express 4', express4], ['express 5', express]])('%s: what Expre
         print.mockRestore();
     });
 });
+
+describe.each([['koa 2', Koa2], ['koa 3', Koa]])('%s', (_name, App) => {
+    it('names the path that the client asked for, also inside a mounted application', async () => {
+        const { koa: adapter } = createApi();
+        const app = new App();
+        app.use(async (ctx, next) => { ctx.path = ctx.path.slice('/api'.length); await next(); }); // koa-mount
+        app.use(adapter.errorHandler(quiet));
+        app.use(adapter.notFoundHandler());
+        expect((await (await serve(app.callback()))('/api/nope?token=secret')).json.error.message).toBe('Route GET /api/nope not found');
+    });
+});

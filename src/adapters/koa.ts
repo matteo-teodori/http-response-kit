@@ -29,9 +29,10 @@ export interface KoaLikeContext {
     body?: unknown;
     method?: string;
     path?: string;
+    originalUrl?: string;
     headerSent?: boolean;
     /** `false` when a handler took over the raw response */
-    respond?: boolean;
+    respond?: boolean | undefined;
     headers?: Record<string, unknown>;
     request?: { headers?: Record<string, unknown> };
     response?: { get(name: string): unknown };
@@ -98,6 +99,6 @@ export function koaNotFoundHandler() {
         const isAnswered = ctx.headerSent || ctx.respond === false || (ctx.body !== undefined && ctx.body !== null);
         const status = claimedStatus({ status: ctx.status }); // Koa starts from a 404
         if (isAnswered || status === undefined) return;
-        throw status === 404 ? routeNotFound(ctx.method, ctx.path) : new HttpError(status, { retryAfter: null });
+        throw status === 404 ? routeNotFound(ctx.method, ctx.originalUrl ?? ctx.path) : new HttpError(status, { retryAfter: null });
     };
 }

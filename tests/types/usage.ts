@@ -34,6 +34,7 @@ fastify.setNotFoundHandler(bound.fastify.notFoundHandler());
 
 export const koa = new Koa();
 koa.use(koaErrorHandler()).use(koaNotFoundHandler()).use(bound.koa.errorHandler()).use(bound.koa.notFoundHandler());
+export const written: Koa.Middleware[] = [koaErrorHandler(), koaNotFoundHandler()]; // stricter than `use()`
 
 export const hono = new Hono<{ Bindings: { KEY: string } }>();
 hono.onError(honoErrorHandler());
