@@ -69,7 +69,8 @@ describe('A serializer that follows the schemas loses nothing', () => {
     it.each(CASINGS)('Fastify, with the schemas as response schemas [%s]', async (casing) => {
         const kit = createResponseKit({ casing });
         const set = schemas({ casing });
-        const conflict = new HttpError(409, { metadata: { a: 1 }, extensions: { b: 2 }, validationErrors: [{ field: 'f', message: 'm' }] });
+        const issue = { field: 'f', message: 'm', pointer: '#/f' }; // a member of ours, as in the example of RFC 9457
+        const conflict = new HttpError(409, { metadata: { a: 1 }, extensions: { b: 2 }, validationErrors: [issue] });
         const bodies: Record<string, { schema: object; body: object }> = {
             '/page': { schema: set.successResponseSchema, body: kit.paginated([{ id: 1 }], { page: 1, limit: 1, total: 3 }) },
             '/error': { schema: set.errorResponseSchema, body: kit.error(conflict, { additionalFields: { docs: '/d' }, includeStack: true }) },

@@ -61,7 +61,7 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 - **`casing: 'camel'`**: `additionalFields` can no longer replace `statusCode`, `requestId` or `retryAfter`.
 - **A hook that returns something unusable** is ignored, where it put `"message": null` or an empty object in the answer.
 - **A thrown plain object** shows the generic text on a 4xx, where it showed `[object Object]`.
-- **Fastify with the published schemas** no longer drops `metadata`, pagination and extensions. The adapter's answers do not pass through the response schema of the route, nor through a custom `setReplySerializer`.
+- **Fastify with the published schemas** no longer drops `metadata`, pagination, extensions and the members that you add to a validation issue. The adapter's answers do not pass through the response schema of the route, nor through a custom `setReplySerializer`.
 
 ### Headers that change
 

@@ -115,7 +115,8 @@ Structured validation issues use the shape
 `{ "field": string, "message": string, "code"?: string }` serialized as
 `error.errors` (and top-level `errors` in RFC 9457 output). Default status 422,
 `error.code` `VALIDATION_FAILED`, message `Validation failed`.
-Implementations MUST NOT concatenate field errors into a message string.
+Implementations MUST NOT concatenate field errors into a message string. An issue
+may have other members.
 
 Implementations SHOULD send a bounded number of issues. When some are left out, the
 last issue sent MUST say how many: its `field` is `(body)`, its `message` `<n> more

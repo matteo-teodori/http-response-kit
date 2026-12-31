@@ -22,6 +22,13 @@
 /** Output key casing a schema set describes. */
 export type SchemaCasing = 'snake' | 'camel';
 
+/**
+ * `additionalProperties: true` is what JSON Schema assumes, so validators see no difference.
+ * Serializers and code generators do: without it Fastify drops every member the schema does
+ * not list, pagination and Problem Details extensions included.
+ */
+const OPEN = { additionalProperties: true } as const;
+
 const validationIssueSchema = {
     type: 'object',
     required: ['field', 'message'],
@@ -30,7 +37,7 @@ const validationIssueSchema = {
         message: { type: 'string', description: 'Human-readable description' },
         code: { type: 'string', description: 'Stable machine-readable code' },
     },
-    additionalProperties: false,
+    ...OPEN, // the kit sends an issue as it is given
 } as const;
 
 /** Envelope keys that change with casing (inner `error.*` members never do). */
@@ -42,13 +49,6 @@ const CASED = {
 
 const key = (casing: SchemaCasing, k: keyof typeof CASED): string => CASED[k][casing];
 const suffix = (casing: SchemaCasing): string => (casing === 'camel' ? '.camel' : '');
-
-/**
- * `additionalProperties: true` is what JSON Schema assumes, so validators see no difference.
- * Serializers and code generators do: without it Fastify drops every member the schema does
- * not list, pagination and Problem Details extensions included.
- */
-const OPEN = { additionalProperties: true } as const;
 
 /** A single JSON Schema object (draft 2020-12). */
 export type JsonSchema = Record<string, unknown>;
