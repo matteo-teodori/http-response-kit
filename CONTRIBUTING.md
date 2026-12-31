@@ -38,14 +38,15 @@ Do not leave one open for 90 days, or Dependabot stops, security updates include
    or type is not a patch.
 2. Date the entry in `CHANGELOG.md`. It becomes the text of the GitHub release, where every
    line break shows and relative links do not work: one line for each paragraph, whole URLs.
-3. Run `npm version --no-git-tag-version X.Y.Z`, push to `main` and wait for every workflow
-   to be green.
+3. Run `npm version --no-git-tag-version X.Y.Z`, commit, push to `main` and wait for every
+   workflow to be green.
 4. Tag that commit and push only the tag: `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`.
    Never `git push --tags`: every version tag it sends is published.
 
 `release.yml` does the rest: it tests and packs, publishes that tarball to npm with
 provenance, and creates the GitHub release. If it stops halfway, "Re-run failed jobs"
-finishes it. If the code is wrong and npm does not have the version yet, delete the tag
-(`git push origin :refs/tags/vX.Y.Z`), correct, and tag again.
+finishes it. If the code is wrong and npm does not have the version yet, delete the tag, there
+and here (`git push origin :refs/tags/vX.Y.Z && git tag -d vX.Y.Z`), correct, push to `main`,
+and tag again when it is green.
 
 To see beforehand what the package will contain: `npm run build && npm pack --dry-run`.
