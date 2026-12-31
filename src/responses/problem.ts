@@ -15,6 +15,9 @@ export const PROBLEM_CONTENT_TYPE = 'application/problem+json';
 /**
  * Build an RFC 9457 Problem Details object from any error.
  *
+ * Without a kit there are no hooks and no safety net: a BigInt or a cycle in the extensions
+ * makes `JSON.stringify()` throw, which `kit.problem()` prevents.
+ *
  * @example
  * ```ts
  * res

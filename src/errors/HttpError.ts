@@ -355,7 +355,8 @@ export class HttpError extends Error {
 
     /**
      * Build an RFC 9457 Problem Details object for this error.
-     * Serve it with `Content-Type: application/problem+json`.
+     * Serve it with `Content-Type: application/problem+json`. Prefer `kit.problem()`: it applies
+     * your configuration, and sends what JSON cannot carry as text or leaves it out.
      *
      * @example
      * ```ts
