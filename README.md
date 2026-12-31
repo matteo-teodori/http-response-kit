@@ -677,8 +677,8 @@ pick one profile per API and stick to it:
 
 | Profile | Config | Use it when |
 |---|---|---|
-| **Standard (default, recommended)** | `casing: 'snake'`, `format: 'standard'` | You control both server and clients and want the rich envelope (`success`, `metadata`, pagination, `retry_after`). |
-| **RFC 9457 / Problem Details** | `format: 'problem'` | You want a standards-first, interoperable error contract (`application/problem+json`). Recommended for public APIs. |
+| **Standard (default)** | `casing: 'snake'`, `format: 'standard'` | You control both server and clients and want one envelope for successes and errors (`success`, `metadata`, `retry_after`). |
+| **RFC 9457 / Problem Details** | `format: 'problem'` | Others call your API: errors follow a standard they may already know (`application/problem+json`), successes keep the envelope. |
 | **camelCase envelope** | `casing: 'camel'` | Your clients are JS/TS-first and expect camelCase keys. Generate matching schemas with `schemas({ casing: 'camel' })`. |
 
 The same error does not carry the same things in the two formats:
@@ -690,18 +690,14 @@ The same error does not carry the same things in the two formats:
 | `type` and `title` given to the error, `instance` | no | yes |
 | `code`, validation issues, stack in development mode | yes | yes |
 | `responseTransformer` | runs | does not run |
-| `casing: 'camel'` | `requestId` | `request_id`: member names follow the RFC |
+| `casing: 'camel'` | `requestId` | `request_id`: casing does not apply |
 
 **Types:** `SuccessResponse` and `ErrorResponse` describe the snake_case envelope. On a
 `casing: 'camel'` kit `body.status_code` compiles and is `undefined`: take the HTTP status
 from the error (`err.code`) or from what you passed in.
 
-**Direction:** the standard envelope and RFC 9457 are both first-class today. The
-project's recommended contract for **error** responses is **RFC 9457**, because
-it is an interoperable standard a client can rely on without bespoke knowledge.
-The proprietary envelope remains fully supported; any change to the default would
-be a major release with a migration guide (see below). Don't mix the two on one
-API — a client should only ever need to understand one.
+Both formats are here to stay. For the errors of a public API we recommend RFC 9457. Do not
+send errors in both formats from one API: a client should only have to understand one.
 
 ## Stability & versioning
 
@@ -711,16 +707,18 @@ before removal (≥ 1 minor and 6 months), and a migration guide with every majo
 The wire format is additionally pinned by a versioned, language-agnostic
 [specification](spec/SPEC.md) and golden conformance vectors.
 
-## Migrating from 1.x
+## Updating
 
-2.0.0 is a clean break with a definitive API. What changed:
+**From 2.0 or 2.1 to 2.2.** Code that follows this page needs no change, but answers change:
+an error made by the framework or by its parsers keeps its status, where it was a 500, and
+`Retry-After` says the real delay. The [changelog](CHANGELOG.md) lists every one: read it first
+if clients, tests or alerts depend on them. Then
 
-1. **`HttpResponse` and `configure()` are gone.** Create a kit once and use it everywhere: `const api = createResponseKit(config)`. All `HttpResponse.x()` statics exist as `api.x()` with identical signatures; `isSuccess`/`isError` are now the standalone `isSuccessResponse`/`isErrorResponse`.
-2. **5xx messages are sanitized by default.** If a server-error message must reach clients, set `expose: true` on that error.
-3. **`metadata` is omitted for non-exposable errors.**
-4. **`customMessages` moved to the kit** and act as per-status default messages at serialization time.
-5. `HttpError.fromStatus()` removed — use `new HttpError(code, options)`.
-6. `engines.node` is now `>= 20` (Node 16/18 are end-of-life); `cause` is the native ES2022 `Error.cause`.
+- delete `isDevelopment: process.env.NODE_ENV === 'development'`, which this page used to show;
+- on Koa and Hono, register the new not-found handler;
+- check that a `responseTransformer` returns new objects and does not edit class instances.
+
+**From 1.x.** The changelog has the guide, under 2.0.0.
 
 ## API Reference
 
