@@ -50,7 +50,6 @@ const TAKEN_FOR_GRANTED: Record<string, string> = {
     ratelimit: `declare function ratelimit(options: object): unknown;`,
     zValidator: `declare function zValidator(target: 'json', schema: unknown, hook: (result: { success: true } | { success: false; error: { issues: Array<{ path: PropertyKey[]; message: string }> } }) => void): unknown;`,
     schema: `declare const schema: unknown;`,
-    omit: `declare function omit(from: object, keys: string[]): Record<string, unknown>;`,
 };
 const AMBIENT = `declare module 'express-jwt' { export class UnauthorizedError extends Error {} }`;
 

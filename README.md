@@ -413,26 +413,6 @@ zValidator('json', schema, (result) => {
 `defineHandler()` of Hono 5 answers with a bare 400: give it a function that throws the same,
 in place of the schema.
 
-## Configuration
-
-Each kit owns its configuration — two packages or tenants in the same process can
-never step on each other:
-
-```typescript
-import { createResponseKit } from 'http-response-kit';
-
-const kit = createResponseKit({
-  casing: 'camel',                 // statusCode / retryAfter instead of snake_case
-  format: 'problem',
-  problemTypeBase: 'https://errors.example.com',
-  messageResolver: (err) => i18n.t(`errors.${err.type}`),   // i18n hook
-  metadataSanitizer: (m) => omit(m, ['password', 'token']), // PII/secrets filter
-});
-
-kit.ok(user);
-kit.error(HttpError.notFound(), { requestId: req.id });
-```
-
 ## Domain error catalog
 
 Stable application-level error codes, independent from HTTP status:
@@ -591,7 +571,10 @@ envelope. With `format: 'problem'`, reference `#/components/responses/Problem` i
 Every call of `schemas()` returns new objects with the same `$id`: compile each schema once
 per Ajv instance.
 
-## Configuration reference
+## Configuration
+
+Each kit owns its configuration: two packages or tenants in the same process do not touch each
+other. `createApi()` takes the same options.
 
 ```typescript
 createResponseKit({
@@ -609,6 +592,15 @@ createResponseKit({
   responseTransformer: (r) => r,          // last-mile shape transformer
   requestIdProvider: () => undefined,     // e.g. () => ctx.getRequestId() (AsyncLocalStorage)
   onHookError: (hook, err) => {},         // told when a hook fails (kit falls back safely)
+});
+```
+
+A translation replaces the text of the error, so give one only where you have it, by the code
+of your [catalog](#domain-error-catalog). With i18next:
+
+```typescript
+createResponseKit({
+  messageResolver: ({ errorCode }) => (errorCode && i18n.exists(errorCode) ? i18n.t(errorCode) : undefined),
 });
 ```
 
