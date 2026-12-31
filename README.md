@@ -2,20 +2,40 @@
   <img src="https://raw.githubusercontent.com/matteo-teodori/http-response-kit/main/logo.png" alt="http-response-kit logo" width="300" />
 </p>
 
-> 🚀 Framework-agnostic HTTP error & response standardization for Node.js — secure by default, RFC 9457 ready.
+> 🚀 One JSON shape for every answer of a Node.js API, errors included — secure by default, RFC 9457 ready.
 
 [![CI](https://github.com/matteo-teodori/http-response-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/matteo-teodori/http-response-kit/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/http-response-kit.svg)](https://www.npmjs.com/package/http-response-kit)
 [![Node.js](https://img.shields.io/node/v/http-response-kit.svg)](SUPPORT.md)
 [![License: MIT](https://img.shields.io/npm/l/http-response-kit.svg)](LICENSE)
 
+You throw `HttpError.notFound('User not found')` anywhere in your code. The client gets the
+status, the headers and this body, the same from every route:
+
+```json
+{
+  "success": false,
+  "status_code": 404,
+  "error": {
+    "type": "not_found",
+    "title": "Not Found",
+    "message": "User not found",
+    "details": "The requested resource could not be found."
+  },
+  "timestamp": "2026-12-31T12:00:00.000Z"
+}
+```
+
+With one setting it is an RFC 9457 problem instead. An error that you did not expect is a 500
+that tells the client nothing, and goes to the log of your framework. For APIs on Express,
+Fastify, Koa or Hono; on anything else [you call the same functions](#without-an-adapter).
+
 ## Features
 
-- ✅ **Secure by default** — 5xx error messages are never leaked to clients unless explicitly exposed (`expose` flag, à la industry best practice)
+- ✅ **Secure by default** — 5xx error messages are never sent to clients unless you say so (`expose`)
 - ✅ **RFC 9457 Problem Details** — first-class `application/problem+json` support (`toProblemDetails()`, `format: 'problem'`)
 - ✅ **Domain error catalogs** — stable machine-readable codes (`USER_NOT_FOUND`) decoupled from HTTP status
 - ✅ **Structured validation errors** — standard `errors: [{ field, message, code }]` shape
-- ✅ **Zero global state** — every `createResponseKit()` is an isolated instance; safe for multi-tenant / multi-package setups
 - ✅ **Framework adapters** — Express 4/5, Fastify 5, Koa 2/3, Hono 4/5 via subpath exports, tested on the real frameworks (still zero dependencies)
 - ✅ **Socket/system error mapping** — ECONNREFUSED, ETIMEDOUT, DNS and undici/fetch failures automatically become the correct 502/503/504
 - ✅ **Correlation IDs** — `request_id` support end-to-end, header extraction in adapters
@@ -36,33 +56,43 @@ here: see [SUPPORT.md](SUPPORT.md).
 
 ## Quick Start
 
-One entry point: `createResponseKit()`. Every kit is an isolated formatter that
-owns its configuration — the library has **no global mutable state**.
+A complete Express application, `app.mjs` (the other frameworks are [below](#framework-adapters)):
 
 ```typescript
-import { createResponseKit, HttpError } from 'http-response-kit';
+import express from 'express';
+import { createApi, HttpError } from 'http-response-kit';
 
-const api = createResponseKit(); // sane defaults, configure only what you need
+const { kit, express: expressErrors } = createApi();
+const app = express();
 
-// Throw HTTP errors anywhere in your code
-throw HttpError.notFound('User not found');
+app.get('/users/:id', (req, res) => {
+  if (req.params.id !== '1') throw HttpError.notFound('User not found');
+  res.json(kit.ok({ id: 1, name: 'John' }));
+});
+
+// After all the routes, in this order
+app.use(expressErrors.notFoundHandler());
+app.use(expressErrors.errorHandler());
+
+app.listen(3000);
+```
+
+`/users/1` answers `{ "success": true, "status_code": 200, "timestamp": "...", "data": { ... } }`.
+`/users/2` and `/nope` answer with a 404 in the shape above.
+
+Other errors, thrown in the same way:
+
+```typescript
 throw HttpError.badRequest('Invalid email format');
-throw new HttpError(429, { message: 'Slow down!', retryAfter: 60 });
-
-// Structured validation errors
+throw HttpError.conflict('That name is taken', { suggestion: 'anna2' }); // sent as `metadata`
+throw new HttpError(429, { message: 'Slow down!', retryAfter: 60 });     // every other option
 throw HttpError.validation([
   { field: 'email', message: 'Invalid email format', code: 'invalid_format' },
 ]);
-
-// Format success responses (typed with generics)
-interface User { id: number; name: string }
-const response = api.ok<User>({ id: 1, name: 'John' }, 'User retrieved');
-// { success: true, status_code: 200, data: User, message: '...' }
-
-// Format error responses
-const errorResponse = api.error(HttpError.notFound('User not found'));
-// { success: false, status_code: 404, error: { type: 'not_found', message: '...', ... } }
 ```
+
+`createApi()` makes a kit, which formats the answers, and binds the adapters to it. A kit alone
+is `createResponseKit()`. Each owns its configuration: the library has **no global mutable state**.
 
 ## Security model (important)
 
@@ -75,7 +105,7 @@ stays on the instance for logging.
 ```typescript
 const err = HttpError.fromError(new Error('ECONNREFUSED db:5432'));
 err.message;                     // 'ECONNREFUSED db:5432'  → for your logs
-api.error(err).error.message;    // 'An unexpected error occurred on the server.'
+kit.error(err).error.message;    // 'An unexpected error occurred on the server.'
 
 // Explicit opt-in when a 5xx message IS meant for clients:
 throw new HttpError(503, { message: 'Maintenance until 17:00 UTC', expose: true });
@@ -107,7 +137,7 @@ Emit standards-compliant `application/problem+json` bodies:
 ```typescript
 import { PROBLEM_CONTENT_TYPE } from 'http-response-kit';
 
-const problem = api.problem(HttpError.notFound('User not found'), {
+const problem = kit.problem(HttpError.notFound('User not found'), {
   typeBase: 'https://errors.example.com',
   instance: '/users/42',
   requestId: 'req-123',
@@ -136,8 +166,8 @@ its return type is stable and sound (a runtime-decided format can never make
 `kit.problem()`:
 
 ```typescript
-const { kit, express } = createApi({ format: 'problem', problemTypeBase: 'https://errors.example.com' });
-app.use(express.errorHandler());                     // → application/problem+json
+const { kit, express: expressErrors } = createApi({ format: 'problem', problemTypeBase: 'https://errors.example.com' });
+app.use(expressErrors.errorHandler());               // → application/problem+json
 kit.problem(HttpError.notFound('User not found'));   // → RFC 9457 Problem Details object
 ```
 
@@ -204,19 +234,20 @@ every adapter together so they can't diverge:
 ```typescript
 import { createApi } from 'http-response-kit';
 
-// One call → a kit + adapters that always agree on casing/format
-export const { kit, express, fastify, koa, hono } = createApi({
+// One call → a kit + adapters that always agree on casing/format. Take the one of your framework.
+// (`express` and `fastify` get another name: in your application those are the framework.)
+export const { kit, express: expressErrors, fastify: fastifyErrors, koa, hono } = createApi({
   format: 'problem',
   problemTypeBase: 'https://errors.example.com',
 });
 
 // Express — register AFTER all routes
-app.use(express.notFoundHandler());
-app.use(express.errorHandler({ onError: (err, requestId) => logger.error({ err, requestId }) }));
+app.use(expressErrors.notFoundHandler());
+app.use(expressErrors.errorHandler());
 
 // Fastify — see also the section below
-fastifyApp.setErrorHandler(fastify.errorHandler());
-fastifyApp.setNotFoundHandler(fastify.notFoundHandler());
+fastifyApp.setErrorHandler(fastifyErrors.errorHandler());
+fastifyApp.setNotFoundHandler(fastifyErrors.notFoundHandler());
 
 // Koa — register both FIRST, in this order. Only a request context goes before them
 koaApp.use(koa.errorHandler());
@@ -268,13 +299,13 @@ app.get('/users/:id', asyncHandler(async (req, res) => {
 ```typescript
 import Fastify from 'fastify';
 
-const onError = fastify.errorHandler();
+const onError = fastifyErrors.errorHandler();
 const server = Fastify({
   frameworkErrors: onError,         // malformed or too long URLs, refused before any route
   requestIdHeader: 'x-request-id',  // request.id, your log and `request_id` are then the same
 });
 server.setErrorHandler(onError);
-server.setNotFoundHandler(fastify.notFoundHandler());
+server.setNotFoundHandler(fastifyErrors.notFoundHandler());
 ```
 
 **Throw an `HttpError` where Fastify's documentation sets `err.statusCode`.** The adapter
@@ -333,7 +364,7 @@ app.use((err: unknown, _req: Request, _res: Response, next: NextFunction) => {
   const headers = { 'WWW-Authenticate': 'Bearer' };
   next(err instanceof UnauthorizedError ? new HttpError(401, { headers }) : err);
 });
-app.use(express.errorHandler());
+app.use(expressErrors.errorHandler());
 ```
 
 To report an upstream failure, wrap it: `new HttpError(502, { cause: err })`. Not
@@ -456,11 +487,11 @@ RFC 9110 requires a header with some statuses, and only you know its value: give
 
 ```typescript
 // Offset-based
-api.paginated(users, { page: 2, limit: 20, total: 105 });
+kit.paginated(users, { page: 2, limit: 20, total: 105 });
 // metadata.pagination: { page, limit, total, total_pages, has_next, has_prev }
 
 // Cursor-based
-api.paginatedCursor(users, { nextCursor: 'eyJpZCI6NDJ9', limit: 20 });
+kit.paginatedCursor(users, { nextCursor: 'eyJpZCI6NDJ9', limit: 20 });
 // metadata.pagination: { next_cursor, limit, has_next, has_prev }
 ```
 
@@ -489,8 +520,8 @@ automatically, but making it explicit keeps you correct on any transport.
 ## Request correlation
 
 ```typescript
-api.success({ data: user, requestId: req.get('x-request-id') });
-api.error(err, { requestId: req.get('x-request-id') });
+kit.success({ data: user, requestId: req.get('x-request-id') });
+kit.error(err, { requestId: req.get('x-request-id') });
 // → responses include request_id; adapters do this automatically
 ```
 
@@ -503,14 +534,14 @@ import { createRequestContext } from 'http-response-kit/context';
 import { createResponseKit } from 'http-response-kit';
 
 export const ctx = createRequestContext();
-export const api = createResponseKit({ requestIdProvider: () => ctx.getRequestId() });
+export const kit = createResponseKit({ requestIdProvider: () => ctx.getRequestId() });
 
 // once, as the outermost middleware:
 app.use((req, res, next) => ctx.run({ requestId: req.get('x-request-id') }, next));
 
 // anywhere downstream — no requestId argument needed:
-api.ok(user);                       // includes request_id
-api.error(HttpError.notFound());    // includes request_id
+kit.ok(user);                       // includes request_id
+kit.error(HttpError.notFound());    // includes request_id
 ```
 
 An explicit `requestId` passed to a call always wins over the provider. In the adapters the
@@ -600,7 +631,7 @@ const deepCamel = (v: unknown): unknown => {
   return v; // Dates, Buffers, class instances stay untouched
 };
 
-const api = createResponseKit({
+const kit = createResponseKit({
   casing: 'camel',
   responseTransformer: (r) => (r.data !== undefined ? { ...r, data: deepCamel(r.data) } : r),
 });
@@ -693,8 +724,8 @@ shows the complete reference. Key entry points:
 
 | Export | Purpose |
 |--------|---------|
-| `createResponseKit()` | THE entry point: isolated formatter instances (`ok`, `error`, `problem`, `paginated`, ...) |
-| `createApi()` | Kit + all framework adapters bound together (impossible to misconfigure) |
+| `createApi()` | A kit and every framework adapter, bound together |
+| `createResponseKit()` | A kit alone: `ok`, `error`, `problem`, `paginated`, ... |
 | `HttpError` | Error class + a factory method per 4xx/5xx status + `validation()`, `fromError()`, `getHeaders()`, `toProblemDetails()` |
 | `createErrorCatalog()` | Typed domain error factories with stable codes |
 | `isSuccessResponse()` / `isErrorResponse()` | Response type guards |

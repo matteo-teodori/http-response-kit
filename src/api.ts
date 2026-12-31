@@ -61,14 +61,14 @@ export interface BoundApi {
  * ```ts
  * import { createApi } from 'http-response-kit';
  *
- * export const { kit, express } = createApi({
+ * // Under another name: `express` is Express itself in the file of an application
+ * export const { kit, express: expressErrors } = createApi({
  *   format: 'problem',
  *   problemTypeBase: 'https://errors.example.com',
  * });
  *
- * // impossible to misconfigure — the adapter shares the kit's format/casing
- * app.use(express.notFoundHandler());
- * app.use(express.errorHandler({ onError: (e, id) => logger.error({ err: e, requestId: id }) }));
+ * app.use(expressErrors.notFoundHandler());
+ * app.use(expressErrors.errorHandler());
  * ```
  */
 export function createApi(config: KitConfig = {}): BoundApi {
