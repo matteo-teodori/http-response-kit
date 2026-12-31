@@ -174,6 +174,12 @@ describe('development mode, when it is not configured', () => {
         expect(stack()).toBeUndefined();
     });
 
+    it('is off where the environment may not be read, as in Deno without --allow-env', () => {
+        vi.stubGlobal('process', { env: new Proxy({}, { get() { throw new Error('Requires env access'); } }) });
+        expect(stack()).toBeUndefined();
+        expect(createResponseKit().problem(HttpError.notFound())).toMatchObject({ status: 404 });
+    });
+
     it('is not decided by a bundler', async () => {
         // On its default platform rolldown, like esbuild, replaces `process.env.NODE_ENV` with "development".
         const { output: [bundle] } = await build({

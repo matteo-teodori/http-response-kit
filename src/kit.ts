@@ -145,9 +145,13 @@ export class ResponseKit {
     /** Whether dev mode is active (stack traces, cause chains) */
     isDevelopment(): boolean {
         // Through `globalThis` on purpose. Bundlers replace the text `process.env.NODE_ENV`, some
-        // with "development" by default, and some runtimes have no `process`: neither may turn
-        // stack traces on in production, or make every error answer throw.
-        return this.config.isDevelopment ?? globalThis.process?.env?.NODE_ENV === 'development';
+        // with "development" by default, some runtimes have no `process`, and Deno throws without
+        // --allow-env: none may turn stack traces on in production, or make every error answer fail.
+        try {
+            return this.config.isDevelopment ?? globalThis.process?.env?.NODE_ENV === 'development';
+        } catch {
+            return false;
+        }
     }
 
     private finalize<R extends Record<string, unknown>>(response: R): R {

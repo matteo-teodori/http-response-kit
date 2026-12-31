@@ -97,7 +97,7 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 - The types accept what the documentation shows: `app.onError(honoErrorHandler())`, `asyncHandler()` with `req.params` or Express's own types, `Fastify({ frameworkErrors: handler })`, `cause: err` in a catch, a request context described by an interface. They also accept `exactOptionalPropertyTypes`, the subpaths under `module: commonjs`, and an error or a kit of the CommonJS copy in ESM code.
 - The README is no longer cut off at the end, as it was since 2.0.0, and its manual Express handler sends the headers of the error.
 - `HttpError.fromError()` no longer throws for an object without a prototype or an error whose code is `constructor`, and keeps thrown plain objects as `cause`.
-- `kit.error()` works on runtimes without a global `process`; it threw a `ReferenceError`.
+- `kit.error()` works where there is no global `process`, and on Deno without `--allow-env`: it threw.
 - In CommonJS the entries of the package share one core, where each had a copy of its own: the `HttpError` that an adapter makes is an `instanceof` the one that you import.
 - `getConfig()` is a snapshot, as documented: changing its `customMessages` changed the kit.
 - Koa: an error after the first bytes cuts the answer instead of being appended to it, and an error after `ctx.respond = false` is answered, as Koa itself does.
