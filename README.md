@@ -506,8 +506,9 @@ ctx.status = 204;          // Koa
 c.body(null, 204);         // Hono
 ```
 
-Node drops the body of a 204 or a 304. The `Response` of Fetch refuses it: with Hono on Workers
-or Deno, `c.json(kit.noContent(), 204)` ends as a 500.
+Node drops the body of a 204 or a 304. The `Response` of Fetch refuses it: with Hono
+`c.json(kit.noContent(), 204)` ends as a 500 on Workers and Deno, and on Node behind a
+middleware that sets a cookie or a header afterwards.
 
 ## Request correlation
 

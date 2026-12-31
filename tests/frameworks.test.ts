@@ -1104,6 +1104,22 @@ describe.each([['hono 4', hono4], ['hono 5', hono5]])('%s', (_name, hono) => {
         }
     });
 
+    it('answers also when what the handler made cannot even be read, and onError is told', async () => {
+        const refuse = () => { throw new TypeError('Invalid response status code 204'); };
+        const onError = vi.fn();
+        const app = new hono.Hono();
+        app.onError(createApi().hono.errorHandler({ onError }));
+        app.use(async (c, next) => { await next(); c.header('Set-Cookie', 'sid=1'); });
+        app.delete('/', (c) => {
+            // What `c.json(kit.noContent(), 204)` is with Hono's server for Node, which leaves it to the first reader to find out.
+            c.res = Object.defineProperties(new Response(), { body: { get: refuse }, headers: { get: refuse } });
+            return undefined as never;
+        });
+        const res = await app.request('/', { method: 'DELETE' });
+        expect([res.status, await res.json()]).toEqual([500, expect.objectContaining({ success: false, status_code: 500 })]);
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'Invalid response status code 204' }), undefined);
+    });
+
     it('sends the answer that an HTTPException carries when that is not an error, such as a redirect', async () => {
         const onError = vi.fn();
         const app = new hono.Hono();

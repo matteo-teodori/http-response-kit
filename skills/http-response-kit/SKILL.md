@@ -34,7 +34,7 @@ objects break the project contract.
    only: for a success other than 200 set the HTTP status too, e.g.
    `res.status(201).json(kit.created(data))`. 204, 205 and 304 have no body at all:
    `res.status(204).end()`, on Hono `c.body(null, 204)` (`c.json(...)` with a 204 is a 500 on
-   Workers and Deno).
+   Workers and Deno, and on Node behind some middleware).
 
 3. **Never leak 5xx internals - and don't fight the sanitizer.** 5xx messages are
    hidden from clients by default (`expose: false`); the full message stays on the

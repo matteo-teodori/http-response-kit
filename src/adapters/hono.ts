@@ -50,6 +50,15 @@ function thrownAnswer(err: unknown): any {
     }
 }
 
+/** The headers of an answer, unless it cannot be read: Hono's server for Node finds out only then that a 204 has a body. */
+function headersOf(answer: Response): Headers | undefined {
+    try {
+        return answer.headers;
+    } catch {
+        return undefined;
+    }
+}
+
 /**
  * Hono `onError` handler producing consistent JSON (or RFC 9457) bodies.
  * An `HTTPException` keeps its status, its message and, of the headers of its response,
@@ -64,7 +73,11 @@ export function honoErrorHandler(options: AdapterOptions = {}) {
 
         // A middleware failed after the answer was made. That answer cannot be edited when it comes from
         // `fetch()` or its body is being read: keep only its headers, which ours is built on.
-        if (c.finalized && c.res) c.res = new Response(null, { headers: c.res.headers });
+        if (c.finalized && c.res) {
+            const headers = headersOf(c.res);
+            c.res = undefined; // or Hono reads the old one again, to merge the two
+            c.res = new Response(null, headers && { headers });
+        }
 
         const { signal } = c.req.raw ?? {};
         const payload = buildErrorPayload(err, {
