@@ -98,9 +98,9 @@ is `createResponseKit()`. Each owns its configuration: the library has **no glob
 
 `HttpError` carries an `expose` flag: `true` for 4xx, **`false` for 5xx by default**.
 When an error is not exposable, serialization replaces the message with the generic
-status description and omits `metadata` and validation issues — so internal details
-(DB errors, connection strings, stack info) never reach clients. The original message
-stays on the instance for logging.
+status description and omits `metadata`, `extensions` and validation issues — so internal
+details (DB errors, connection strings, stack info) never reach clients. The original
+message stays on the instance for logging.
 
 ```typescript
 const err = HttpError.fromError(new Error('ECONNREFUSED db:5432'));
@@ -160,16 +160,9 @@ const problem = kit.problem(HttpError.notFound('User not found'), {
 res.status(problem.status).set('Content-Type', PROBLEM_CONTENT_TYPE).json(problem);
 ```
 
-Switch error output to Problem Details with `format: 'problem'`: the framework
-adapters then emit `application/problem+json` automatically.
-
-Two methods, two stable shapes: **`kit.error()` always returns the standard
-envelope** (typed `ErrorResponse`) and **`kit.problem()` always returns RFC 9457
-Problem Details** (typed `ProblemDetails`). The `format` option selects which one
-the adapters use — it deliberately does **not** change `kit.error()`'s shape, so
-its return type is stable and sound (a runtime-decided format can never make
-`.error` unexpectedly undefined). For a one-off Problem Details body, call
-`kit.problem()`:
+With `format: 'problem'` the framework adapters emit `application/problem+json`. The option
+selects what they send, and nothing else: `kit.error()` always returns the envelope and
+`kit.problem()` always returns Problem Details.
 
 ```typescript
 const { kit, express: expressErrors } = createApi({ format: 'problem', problemTypeBase: 'https://errors.example.com' });
@@ -186,7 +179,7 @@ own; `metadata` is not part of it. Give both to the error, or to its
 ```typescript
 throw new HttpError(403, {
   message: 'Your balance is 30, but that costs 50.',
-  type: 'out-of-credit',                    // a URI, or a name joined to `problemTypeBase`
+  type: 'out-of-credit',                    // a URI, or a name: that needs `problemTypeBase`, or it is not sent
   title: 'You do not have enough credit.',  // what the type means, the same every time
   extensions: { balance: 30 },              // members of the problem
 });
@@ -290,6 +283,9 @@ On Fastify and Hono an unknown route does not reach the error handler: give
 `notFoundHandler()` the same options. On Koa a monitoring agent such as Sentry listens to the
 `error` event, and needs it from your hook too: `onError: (err) => koaApp.emit('error', err)`.
 
+To recognize an `HttpError` use `HttpError.isHttpError(err)`, not `instanceof`: an application
+can hold two copies of the class, one loaded with `import` and one with `require()`.
+
 ### Express 4 async routes
 
 Express 4 does not await handlers, so a rejected promise escapes the error pipeline
@@ -321,13 +317,9 @@ server.setErrorHandler(onError);
 server.setNotFoundHandler(fastifyErrors.notFoundHandler());
 ```
 
-**Throw an `HttpError` where Fastify's documentation sets `err.statusCode`.** The adapter
-does not use a `statusCode` found on a plain error, because an upstream's looks the same:
-`err.statusCode = 418; throw err` is answered with a 500. Write this instead:
-
-```typescript
-throw new HttpError(418, { message: 'Short and stout' });
-```
+**Throw an `HttpError` where Fastify's documentation sets `err.statusCode`**: `new HttpError(418)`.
+A `statusCode` on a plain error is not used, because [an upstream's looks the
+same](#which-statuses-reach-the-client): the answer is a 500.
 
 A limiter of your own must write `Retry-After` only when it refuses, or together with
 `X-RateLimit-Remaining`: on a bare 403 or 429 that header tells the adapter that the status
@@ -438,7 +430,8 @@ throw HttpError.validation([
   { field: 'email', message: 'Invalid email format', code: 'invalid_format' },
   { field: 'age', message: 'Must be >= 18', code: 'too_small' },
 ]);
-// → 422 with error.errors: [{ field, message, code }] (also in Problem Details)
+// → 422, error.code: 'VALIDATION_FAILED', error.errors: [{ field, message, code }]
+//   In Problem Details: code, errors
 ```
 
 At most 1,000 issues are sent, the last of which says how many were left out: a request
@@ -449,7 +442,8 @@ that validates still checks everything, so bound your arrays as well
 (`z.array(item).max(50)`).
 
 Issues are sent as they are. Map them, do not pass on those of your validator: Zod, for
-one, can put the rejected value in `input`.
+one, can put the rejected value in `input`. For Zod:
+`issues.map(({ path, message, code }) => ({ field: path.join('.'), message, code }))`.
 
 ## HTTP headers
 
@@ -465,9 +459,10 @@ HttpError.tooManyRequests('Slow down', 30).getHeaders(); // { 'Retry-After': '30
 Adapters set these headers automatically. One that Node cannot send, because a
 translated text has a character such as `’` or `€`, is dropped and reported to
 `onHookError`: the status and the other headers survive. So are `Upgrade` and `Connection` in
-HTTP/2, which does not have them. (CR, LF and NUL are refused when the error is created.) The headers that
-described the answer your handler did not finish, such as `Content-Encoding`, `ETag` or a
-public `Cache-Control`, are removed.
+HTTP/2, which does not have them. (CR, LF and NUL are refused when the error is created.)
+
+The headers that described the answer your handler did not finish, such as
+`Content-Encoding`, `ETag` or a public `Cache-Control`, are removed.
 
 RFC 9110 requires a header with some statuses, and only you know its value: give
 `WWW-Authenticate` with 401, `Allow` with 405, `Proxy-Authenticate` with 407, `Upgrade` and
@@ -525,14 +520,15 @@ context and wire it via `requestIdProvider` — the id then flows into **both**
 success and error responses automatically:
 
 ```typescript
+import { randomUUID } from 'node:crypto';
 import { createRequestContext } from 'http-response-kit/context';
 import { createResponseKit } from 'http-response-kit';
 
 export const ctx = createRequestContext();
 export const kit = createResponseKit({ requestIdProvider: () => ctx.getRequestId() });
 
-// once, as the outermost middleware:
-app.use((req, res, next) => ctx.run({ requestId: req.get('x-request-id') }, next));
+// once, as the outermost middleware. The library makes no id: without a header, make one here
+app.use((req, res, next) => ctx.run({ requestId: req.get('x-request-id') ?? randomUUID() }, next));
 
 // anywhere downstream — no requestId argument needed:
 kit.ok(user);                       // includes request_id
@@ -565,6 +561,9 @@ validate the real output:
 ```typescript
 const { successResponseSchema, errorResponseSchema } = schemas({ casing: 'camel' });
 ```
+
+The schemas are draft 2020-12, which is not the default of Ajv: use the `Ajv2020` class of
+`ajv/dist/2020.js`, with `ajv-formats`.
 
 The ready-made OpenAPI responses (`NotFound`, `TooManyRequests`, ...) describe the
 envelope. With `format: 'problem'`, reference `#/components/responses/Problem` instead.
@@ -609,19 +608,20 @@ Hooks are synchronous and resilient: if `messageResolver`, `metadataSanitizer`,
 promise included, the kit falls back to safe defaults (a failing hook never turns a
 404 into a 500) and reports via `onHookError`. The same goes for an adapter's
 `onError` that throws or rejects. `onHookError` is also told when something had to be left
-out of an answer: a header that Node cannot send, or data that JSON cannot carry. (A BigInt
-in `metadata` is sent as a decimal string; a member with a cycle in it is dropped.) Without
-it, a failing `onError` and a dropped header go to `console.error`.
+out of an error's answer: a header that Node cannot send, or data that JSON cannot carry. (A
+BigInt in its `metadata` is sent as a decimal string; a member with a cycle in it is dropped.)
+Without it, a failing `onError` and a dropped header go to `console.error`.
 
 `responseTransformer` receives a copy of the plain objects and arrays in the
 response. Class instances (dates, ORM entities) are your own objects, not copies:
-return new ones instead of editing them in place.
+return new ones instead of editing them in place. `metadataSanitizer` receives a copy of what
+JSON shows, which it may edit: an entity is what its `toJSON()` gives, and a date is a string.
 
 `kit.configure(partial)` merges further settings into that instance only. Members that are
 `undefined` or `NaN` leave the setting as it is.
 
-**Note on `casing`:** it converts the *envelope* keys only (top-level members,
-`error` members, `metadata.pagination` keys). Your `data` payload and custom
+**Note on `casing`:** it converts the *envelope* keys only (top-level members and
+`metadata.pagination` keys). Your `data` payload and custom
 `metadata` are never touched, at any depth: the envelope belongs to the
 library, the payload belongs to you — a recursive conversion could corrupt
 map keys, pass-through payloads, or semantic identifiers. If you do want deep
@@ -716,7 +716,8 @@ if clients, tests or alerts depend on them. Then
 
 - delete `isDevelopment: process.env.NODE_ENV === 'development'`, which this page used to show;
 - on Koa and Hono, register the new not-found handler;
-- check that a `responseTransformer` returns new objects and does not edit class instances.
+- check that a `responseTransformer` returns new objects and does not edit class instances,
+  and that a `metadataSanitizer` does not expect them: a date is a string there.
 
 **From 1.x.** The changelog has the guide, under 2.0.0.
 
@@ -765,9 +766,6 @@ npx skills add matteo-teodori/http-response-kit
 
 It is also inside the npm package, so `npx skills sync` installs the one written for the
 version you have.
-
-Machine-readable response contracts are also available for validation and
-OpenAPI tooling via `http-response-kit/schemas`.
 
 ## Contributing & Security
 
