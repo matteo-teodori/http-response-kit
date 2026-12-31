@@ -35,6 +35,23 @@ jobs:
       # Types, lint, tests, build, and the tests of the built package: what everybody runs before a push.
       - run: npm run ci
 
+  # Dependabot skips the packages that are installed under another name, and `lts/*` takes a new Node
+  # only half a year after its release. What breaks the library in one of them shows up here first.
+  latest:
+    name: Latest Node, Express 4, Koa 2 and Hono 4
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: latest
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save express4@npm:express@4 koa2@npm:koa@2 hono4@npm:hono@4
+      - run: npm test
+
   # The library runs on these versions too, the tools do not: a newer Node builds the package, and
   # these test what came out. When the tools drop one of the versions above, it moves here.
   built:

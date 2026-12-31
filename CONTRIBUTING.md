@@ -17,7 +17,7 @@ every version in `engines`.
 ## Guidelines
 
 - **Zero runtime dependencies** is a hard constraint of this project. Framework adapters must use structural typing only.
-- `express4`, `koa2` and `hono4` are the older majors that the adapters support, `typescript5` the oldest TypeScript that [SUPPORT.md](SUPPORT.md) promises. Dependabot does not update such aliases: look at `npm outdated` now and then, and stay inside each major. `typescript5` never moves.
+- `express4`, `koa2` and `hono4` are the older majors that the adapters support, `typescript5` the oldest TypeScript that [SUPPORT.md](SUPPORT.md) promises. Dependabot does not update such aliases: a job of CI tries the newest version of the first three. `typescript5` never moves.
 - Public API changes require tests and a CHANGELOG entry, and must respect [SemVer](https://semver.org/).
 - Security-sensitive behavior (message exposure, stack traces, metadata) must be **safe by default**; anything that widens exposure must be opt-in.
 - Keep the standard envelope and the RFC 9457 output consistent with the documented schemas in `src/schemas`.
@@ -27,6 +27,8 @@ every version in `engines`.
 
 Once a month Dependabot opens one pull request for the npm packages and one for the actions.
 Merge it when the checks are green. It needs no release: nothing of it is in the package.
+If only "Latest Node, Express 4, Koa 2 and Hono 4" is red, the cause is not in the pull request:
+one of those four has a new version that the library, or its tests, do not get along with.
 Do not leave one open for 90 days, or Dependabot stops, security updates included.
 
 ## Releasing
