@@ -220,8 +220,16 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
     const headers = reply.getHeaders?.();
     const text = serialize(payload.body);
     if (raw?.writeHead) { // not in the mock of a unit test, which looks at its own `send`
+        // The one that a stream, or Express, has left there with the answer that was not given. Below it would pass for ours.
+        if (hasBegun === false) raw.removeHeader('content-type');
+        let isOnTheWay = false;
         reply.send = (body) => {
-            if (isError(body) && !raw.headersSent) {
+            // A hook can fail with any value, such as the plain object of a database client. When our answer is on its way,
+            // that is what comes without a content type, because Fastify has taken ours away, or with headers of its own.
+            const isFailure = isError(body) ||
+                (isOnTheWay && (Object(body).headers !== undefined || reply.getHeader?.('content-type') === undefined));
+            isOnTheWay = true;
+            if (isFailure && !raw.headersSent) {
                 replaceAnswer(raw, () => {
                     // What is there by now belongs to the text of the failure, or is in `headers` too.
                     raw.getHeaderNames?.().forEach((name) => raw.removeHeader(name));
@@ -235,7 +243,8 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
                     raw.end?.(text);
                 });
             }
-            return send.call(reply, body);
+            // As an Error: Fastify takes anything else for a payload, and ends the process when that fails too.
+            return send.call(reply, isFailure && !(body instanceof Error) ? new Error('A hook failed') : body);
         };
     }
     reply.send(payload.body);

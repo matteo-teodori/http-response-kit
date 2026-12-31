@@ -213,6 +213,14 @@ describe('Fastify adapter', () => {
         expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status_code: 404 }));
     });
 
+    it('gives our answer also to a mock with a response that can write, and without headers to read', () => {
+        const send = vi.fn();
+        const reply = { ...mockReply(), send, raw: { headersSent: false, writeHead: vi.fn(), end: vi.fn() } };
+        fastifyErrorHandler({ kit })(HttpError.notFound(), { headers: {} }, reply);
+        expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status_code: 404 }));
+        expect(reply.raw.headersSent).toBe(false);
+    });
+
     it('removes a stale header from the raw response too: before Fastify 5.12 `removeHeader()` leaves it there', () => {
         const removed: string[] = [];
         const reply = { ...mockReply(), getHeader: () => 'gzip', raw: { removeHeader: (name: string) => removed.push(name) } };

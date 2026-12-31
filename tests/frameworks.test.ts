@@ -10,6 +10,7 @@ import http2 from 'node:http2';
 import net from 'node:net';
 import { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
+import { runInNewContext } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import basicAuth from '@fastify/basic-auth';
 import rateLimit from '@fastify/rate-limit';
@@ -1125,6 +1126,44 @@ describe('fastify 5: an answer that a hook refuses', () => {
             for (let i = 0; i < 10; i++) await settle(); // for the second one
             expect([res.status, res.json], url).toEqual([status, expect.objectContaining({ success: false, status_code: status })]);
             expect(res.text, url).not.toContain('secret');
+        }
+        expect(uncaught.mock.calls).toEqual([]);
+    });
+
+    // `const { error } = await db.from('audit').insert(row); if (error) throw error;`
+    it.each<[string, () => unknown]>([
+        ['the plain object of a database client', () => ({ code: '42501', message: 'secret store' })],
+        ['the answer of a service', () => ({ status: 401, headers: { 'content-type': 'application/json; charset=utf-8', 'content-length': '2' }, data: 'secret store' })],
+        ['a Response', () => new globalThis.Response('secret store', { status: 401 })],
+        ['a text', () => 'secret store'],
+        ['an Error of another realm, as those of Node are in Jest', () => runInNewContext("new Error('secret store')")],
+    ])('also when the hook fails with %s, once or every time', async (_what, failure) => {
+        const app = start();
+        let failures = 0;
+        const hook = async (_request: unknown, _reply: unknown, payload: unknown) => {
+            if (!(payload instanceof Readable) && failures-- > 0) throw failure();
+            return payload;
+        };
+        for (const name of ['onSend', 'preSerialization'] as const) {
+            app.get(`/${name}/success`, { [name]: hook }, async () => ({ ok: true }));
+            app.get(`/${name}/error`, { [name]: hook }, async () => { throw HttpError.notFound('No such order'); });
+            // It leaves its headers on the response, with the type that ours has.
+            app.get(`/${name}/stream`, { [name]: hook }, async (_request, reply) =>
+                reply.type('application/json; charset=utf-8').send(new Readable({ read() { this.destroy(new Error('secret file')); } })));
+        }
+        const uncaught = watchUncaught();
+        await app.ready();
+        const send = await serve((req, res) => { app.routing(req, res); });
+        for (const name of ['onSend', 'preSerialization']) {
+            for (const [url, status] of [['success', 500], ['error', 404], ['stream', 500]] as const) {
+                for (const times of [1, 2, 3, 99]) {
+                    failures = times;
+                    const res = await send(`/${name}/${url}`);
+                    expect([res.status, res.json], `${name} ${url} ${times}`).toEqual([status, expect.objectContaining({ success: false, status_code: status })]);
+                    expect(res.headers.get('content-type')).toBe('application/json; charset=utf-8');
+                    expect(res.text).not.toContain('secret');
+                }
+            }
         }
         expect(uncaught.mock.calls).toEqual([]);
     });
