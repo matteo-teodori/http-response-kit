@@ -2,11 +2,12 @@
  * Every TypeScript block of the documentation compiles, against the sources and the real
  * types of the frameworks. The names that a block takes for granted (`app`, `logger`...) are
  * declared for it below. Anything else that fails here fails for whoever pastes the block.
+ * The texts around the blocks are whole, and their links lead somewhere.
  */
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
 // `/` in paths and `\n` at the end of lines, on Windows too: the patterns below expect them.
 const root = resolve(__dirname, '..').replaceAll('\\', '/');
@@ -103,5 +104,30 @@ describe('documentation', () => {
             return message === undefined ? [] : [`${code.split('\n')[Number(line) - 1]!.trim()}\n    ${message}`];
         });
         expect(own).toEqual([]);
+    });
+});
+
+/** A text without its code, where `](` is not a link */
+const proseOf = (path: string) => read(path).replace(/^( *)```[\s\S]*?^\1```/gm, '').replace(/`[^`]*`/g, (code) => code.replace(/[\][()]/g, ''));
+/** The anchors that GitHub and npm give to the headings */
+const anchorsOf = (path: string) =>
+    [...read(path).matchAll(/^#+ (.*)$/gm)].map(([, title = '']) => title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-'));
+
+describe('texts', () => {
+    // Up to 2.1.0 the README ended in the middle of a link, for two releases.
+    it.each([
+        'README.md', 'SUPPORT.md', 'SECURITY.md', 'CONTRIBUTING.md', 'CODE_OF_CONDUCT.md', 'CHANGELOG.md', 'spec/SPEC.md',
+    ])('%s: every link is whole and leads somewhere', (path) => {
+        const prose = proseOf(path);
+        const links = [...prose.matchAll(/\]\(([^()\s]+)\)/g)].map(([, target = '']) => target);
+        expect(links).toHaveLength(prose.split('](').length - 1);
+        // The changelog names our own files with whole URLs, because it is also the text of the GitHub release.
+        const ours = links.map((target) => target.replace(/^https:\/\/github\.com\/matteo-teodori\/http-response-kit(\/blob\/main\/|(?=#))/, '/'));
+        const broken = ours.filter((target) => !/^https?:/.test(target)).filter((target) => {
+            const [file = '', anchor] = target.split('#');
+            const found = file === '' ? path : file === '/' ? 'README.md' : join(file.startsWith('/') ? '.' : dirname(path), file);
+            return !existsSync(`${root}/${found}`) || (anchor && !anchorsOf(found).includes(anchor));
+        });
+        expect(broken).toEqual([]);
     });
 });
