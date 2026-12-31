@@ -35,6 +35,12 @@ npm run ci          # everything, same as CI
 - Describe **why**, not only what.
 - CI (typecheck, lint, tests, build, compiled-artifact tests on Node 20/22/24/26) must be green.
 
+## Maintenance
+
+Once a month Dependabot opens one pull request for the npm packages and one for the actions.
+Merge it when the checks are green. It needs no release: nothing of it is in the package.
+Do not leave one open for 90 days, or Dependabot stops, security updates included.
+
 ## Releasing
 
 1. Choose the version with [SUPPORT.md](SUPPORT.md) at hand: a changed status, member
