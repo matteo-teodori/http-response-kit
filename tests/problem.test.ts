@@ -50,6 +50,9 @@ describe('RFC 9457 Problem Details', () => {
 
     it('extensions may be called like a member of every object', () => {
         expect(HttpError.notFound().toProblemDetails({ extensions: { constructor: 'ACME' } }).constructor).toBe('ACME');
+        const problem = new HttpError(409, { extensions: JSON.parse('{"__proto__":{"code":"FORGED"}}') }).toProblemDetails();
+        expect(problem.code).toBeUndefined();
+        expect(Object.getPrototypeOf(problem)).toBe(Object.prototype);
     });
 
     describe('a type and extensions of its own (the example of RFC 9457)', () => {

@@ -396,14 +396,9 @@ export class HttpError extends Error {
         }
         const { readExtensions = shownMembers } = options;
         const own = exposed && this.extensions ? readExtensions(this.extensions) : undefined;
-        for (const [key, value] of Object.entries({ ...own, ...shownMembers(options.extensions) })) {
-            // Not `in`: an extension may be called `constructor`.
-            if (!Object.hasOwn(problem, key)) {
-                problem[key] = value;
-            }
-        }
-
-        return problem;
+        // The reserved members come first, and win. By spread: assigning to `__proto__`, a name that JSON
+        // can have, would give the answer a prototype.
+        return { ...problem, ...own, ...shownMembers(options.extensions), ...problem };
     }
 
     // ========================================================================

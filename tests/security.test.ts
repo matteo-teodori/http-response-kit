@@ -151,6 +151,19 @@ describe('Security: a responseTransformer does not cancel toJSON()', () => {
         }
     });
 
+    it('nor does camelCase, nor giving an entity to a single call', () => {
+        class Page { next_cursor = 'n'; shard = 'secret'; toJSON() { return { next_cursor: this.next_cursor }; } }
+        class Listing { hash = 'secret'; pagination = new Page(); toJSON() { return { pagination: this.pagination }; } }
+        const camel = createResponseKit({ includeTimestamp: false, casing: 'camel' });
+        for (const metadata of [new Listing(), { pagination: new Page() }] as never[]) {
+            expect(wire(camel.success({ metadata })).metadata).toEqual({ pagination: { nextCursor: 'n' } });
+            expect(wire(camel.error(new HttpError(409, { metadata }))).metadata).toEqual({ pagination: { nextCursor: 'n' } });
+        }
+        const user = new User() as never;
+        expect(kit.error(HttpError.conflict('Taken'), { additionalFields: user })).toMatchObject({ status_code: 409, id: 1 });
+        expect(JSON.stringify(kit.error(HttpError.conflict('Taken'), { additionalFields: user }))).not.toContain('secret');
+    });
+
     it('runs however deep the data is: a client must not be able to switch it off', () => {
         const deep = JSON.parse('['.repeat(20_000) + ']'.repeat(20_000));
         const onHookError = vi.fn();

@@ -85,10 +85,10 @@ function camelizeResponse<R extends Record<string, unknown>>(response: R): R {
     for (const [key, value] of Object.entries(response)) {
         out[snakeToCamel(key)] = value;
     }
-    const metadata = out.metadata as Record<string, unknown> | undefined;
-    if (metadata && typeof metadata === 'object' && metadata.pagination && typeof metadata.pagination === 'object') {
+    const metadata = shownMembers(out.metadata as Record<string, unknown> | undefined);
+    if (metadata.pagination && typeof metadata.pagination === 'object' && !Array.isArray(metadata.pagination)) {
         const pagination: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(metadata.pagination as Record<string, unknown>)) {
+        for (const [key, value] of Object.entries(shownMembers(metadata.pagination))) {
             pagination[snakeToCamel(key)] = value;
         }
         out.metadata = { ...metadata, pagination };
@@ -369,7 +369,7 @@ export class ResponseKit {
         // Add any additional fields (protecting core structure). Compared under the name that goes
         // on the wire: with camel casing `statusCode` would take the place of `status_code`.
         const casing = cfg.casing ?? 'snake';
-        const extra = Object.entries(additionalFields ?? {}).filter(
+        const extra = Object.entries(shownMembers(additionalFields)).filter(
             ([key]) => !PROTECTED[casing].has(casing === 'camel' ? snakeToCamel(key) : key)
         );
         return this.finalize({ ...response, ...this.serializable('additionalFields', Object.fromEntries(extra)) });
