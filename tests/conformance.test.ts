@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createResponseKit, HttpError, HttpErrorDefinitions, createErrorCatalog } from '../src';
+import { createResponseKit, HttpError, HttpErrorDefinitions, createErrorCatalog, SystemErrorStatusMap } from '../src';
 import type { CursorPaginationInput, KitConfig, PaginationInput, ValidationIssue } from '../src';
 
 interface VectorCase {
@@ -27,9 +27,8 @@ interface StatusRow {
     retry_after?: number;
 }
 
-const vectors = JSON.parse(
-    readFileSync(join(__dirname, '..', 'spec', 'vectors', 'vectors.json'), 'utf8')
-) as { spec_version: string; statuses: StatusRow[]; cases: VectorCase[] };
+const read = (path: string) => readFileSync(join(__dirname, '..', path), 'utf8');
+const vectors = JSON.parse(read('spec/vectors/vectors.json')) as { spec_version: string; statuses: StatusRow[]; cases: VectorCase[] };
 
 function buildError(input: Record<string, any>): HttpError {
     if (input.validation) {
@@ -104,5 +103,18 @@ describe(`spec v${vectors.spec_version} conformance (${vectors.cases.length} vec
             expect(body.error).toEqual({ type, title, details, message: details });
             expect(body.retry_after).toBe(retry_after);
         }
+    });
+
+    it('the table of codes in section 8 is the one implemented', () => {
+        const table = [...read('spec/SPEC.md').matchAll(/^\| (.+) \| (50[234]) \|/gm)].flatMap(([, codes = '', status]) =>
+            // `_CLOSED` is short for `UND_ERR_CLOSED`.
+            (codes.match(/\b[A-Z_][A-Z\d_]{3,}/g) ?? []).map((code) => [code.replace(/^_/, 'UND_ERR_'), Number(status)]));
+        expect(Object.fromEntries(table)).toEqual(SystemErrorStatusMap);
+    });
+
+    it('the documents quote this version and this number of vectors', () => {
+        expect(read('spec/SPEC.md')).toContain(`**Spec version: ${vectors.spec_version}**`);
+        expect(read('README.md')).toContain(`(spec v${vectors.spec_version})`);
+        expect(read('README.md')).toContain(`${vectors.cases.length} cases`);
     });
 });
