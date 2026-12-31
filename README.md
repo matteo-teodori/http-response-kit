@@ -117,6 +117,12 @@ or when you pass `includeStack: true`. Leave `isDevelopment` out rather than wri
 `isDevelopment: process.env.NODE_ENV === 'development'`: some bundlers replace that
 expression with `true`, in production too.
 
+**What you write on a 4xx is public**: the message, the validation issues and the `metadata`,
+which is also the second argument of the factories named after a status (the third of
+`tooManyRequests()` and `serviceUnavailable()`). What is only for your logs goes in `cause`,
+or in a log of your own. Headers and all the rest need the constructor:
+`HttpError.unauthorized('No token', { headers })` sends no header, and shows it in the body.
+
 `expose` is about the text and the data of an error. What you write for the client is sent
 anyway: `errorCode`, `headers`, `instance`, the `type` of a problem with its `title`, and the
 `extensions` or `additionalFields` of a single response. Three places need your attention:
@@ -174,8 +180,8 @@ kit.problem(HttpError.notFound('User not found'));   // → RFC 9457 Problem Det
 ### A type and data of its own
 
 RFC 9457 wants clients to branch on `type`, and lets a problem carry members of its
-own. Give both to the error, or to its [catalog](#domain-error-catalog) entry, and they
-reach clients through the adapters too:
+own; `metadata` is not part of it. Give both to the error, or to its
+[catalog](#domain-error-catalog) entry, and they reach clients through the adapters too:
 
 ```typescript
 throw new HttpError(403, {
