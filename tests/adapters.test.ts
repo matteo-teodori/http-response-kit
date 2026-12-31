@@ -215,7 +215,7 @@ describe('Fastify adapter', () => {
 
     it('removes a stale header from the raw response too: before Fastify 5.12 `removeHeader()` leaves it there', () => {
         const removed: string[] = [];
-        const reply = { ...mockReply(), raw: { removeHeader: (name: string) => removed.push(name) } };
+        const reply = { ...mockReply(), getHeader: () => 'gzip', raw: { removeHeader: (name: string) => removed.push(name) } };
         fastifyErrorHandler({ kit, onError: () => undefined })(new Error('the stream failed'), { headers: {} }, reply);
         expect(removed).toContain('content-encoding');
     });

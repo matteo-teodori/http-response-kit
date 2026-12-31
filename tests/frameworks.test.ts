@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Request, Response } from 'express';
 import diagnostics from 'node:diagnostics_channel';
-import http from 'node:http';
+import http, { type RequestListener } from 'node:http';
 import http2 from 'node:http2';
 import net from 'node:net';
 import { Readable } from 'node:stream';
@@ -1148,6 +1148,46 @@ describe('fastify 5: an answer that a hook refuses', () => {
         expect(await send('/error')).toMatchObject({ status: 404, json: { error: { message: 'No such order' } } });
         process.off('unhandledRejection', unhandled);
         expect(unhandled).not.toHaveBeenCalled();
+    });
+});
+
+describe('a middleware that compresses our answer takes its length away', () => {
+    /** Asks twice, on one connection if it can. */
+    const ask = async (listener: RequestListener) => {
+        const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+        onTestFinished(() => { agent.destroy(); });
+        const port = await listen(listener);
+        const once = () => new Promise((resolve, reject) => {
+            const req = http.get({ port, agent }, (res) => {
+                res.resume().on('end', () => { resolve([res.statusCode, res.headers['transfer-encoding'], req.reusedSocket]); });
+            }).on('error', reject);
+        });
+        return [await once(), await once()];
+    };
+    // Node must then send it in chunks. If it cannot, only the end of the connection says where the body ends.
+    const kept = [[422, 'chunked', false], [422, 'chunked', true]];
+    const fail = () => { throw HttpError.validation([{ field: 'a', message: 'Required' }]); };
+
+    it.each([['express 4', express4], ['express 5', express]])('%s: the connection is kept', async (_name, create) => {
+        const app = create();
+        app.use((_req, res, next) => {
+            const { writeHead } = res;
+            // At the last moment, as `compression` does.
+            res.writeHead = ((...args: Parameters<typeof writeHead>) => { res.removeHeader('Content-Length'); return writeHead.apply(res, args); }) as typeof writeHead;
+            next();
+        });
+        app.get('/', fail);
+        app.use(createApi().express.errorHandler(quiet));
+        expect(await ask(app)).toEqual(kept);
+    });
+
+    it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: the connection is kept', async (_name, App) => {
+        const app = new App();
+        // As `koa-compress`, before our handler.
+        app.use(async (ctx, next) => { await next(); ctx.body = Readable.from([JSON.stringify(ctx.body)]); });
+        app.use(createApi().koa.errorHandler(quiet));
+        app.use(fail);
+        expect(await ask(app.callback())).toEqual(kept);
     });
 });
 

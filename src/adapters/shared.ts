@@ -149,7 +149,9 @@ const ABANDONED_HEADERS = [
  */
 function dropAbandonedHeaders(exchange: Exchange): void {
     const read = (name: string): string => String(exchange.getHeader(name) ?? '');
-    ABANDONED_HEADERS.forEach((name) => exchange.removeHeader(name));
+    // Only those that are there. Node remembers that `Transfer-Encoding` was removed, and then a body whose
+    // length a middleware takes away, to compress it, can only end with the connection.
+    ABANDONED_HEADERS.filter((name) => read(name) !== '').forEach((name) => exchange.removeHeader(name));
     // `bytes */1234` is what a 416 has to say.
     if (!read('content-range').includes('*/')) {
         exchange.removeHeader('content-range');
