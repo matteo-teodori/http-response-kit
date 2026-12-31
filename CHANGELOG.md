@@ -44,7 +44,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 | Koa: a bare 404 or 405, with the new not-found handler | plain text | the same, in the contract |
 | Koa 2: a `responseTransformer` returns `null` for an error | 204 | its own |
 
-The text of an error that declares itself a 4xx, or that the framework made, is sent as well: `createError(404, 'No row in users')` was a generic 500. That of a failed system call is not, because it names your paths: for a missing file `koa-send` throws a 404 with such a text. An error that has only a `status` is still a 500, because it can be the answer that an upstream gave to you: see [which statuses reach the client](https://github.com/matteo-teodori/http-response-kit#which-statuses-reach-the-client).
+The text of an error that declares itself a 4xx, or public with `expose: true`, or that the framework made, is sent as well: `createError(404, 'No row in users')` was a generic 500. That of a failed system call is not, because it names your paths: for a missing file `koa-send` throws a 404 with such a text. An error that has only a `status` is still a 500, because it can be the answer that an upstream gave to you: see [which statuses reach the client](https://github.com/matteo-teodori/http-response-kit#which-statuses-reach-the-client).
 
 ### Bodies that change
 
@@ -120,7 +120,7 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 
 ### Specification 1.2
 
-New and changed requirements are named in [its history](https://github.com/matteo-teodori/http-response-kit/blob/main/spec/SPEC.md#13-history). The conformance vectors are 105, where they were 25, and passing them is necessary, not sufficient. A minor version may now correct a requirement that was unsafe or wrong.
+New and changed requirements are named in [its history](https://github.com/matteo-teodori/http-response-kit/blob/main/spec/SPEC.md#13-history). The conformance vectors are 106, where they were 25, and passing them is necessary, not sufficient. A minor version may now correct a requirement that was unsafe or wrong.
 
 ## [2.1.0] - 2026-07-24
 

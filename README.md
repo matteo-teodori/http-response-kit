@@ -354,10 +354,12 @@ was refused, not your user's session. So the status of an error is used only whe
    `authenticate`) wrote the header that goes with it. Only the status is used then, not
    the text.
 
-Anything else is a 500, or a 502/503/504 for a [socket error](#socket--system-errors).
-On Hono that includes `await c.req.json()` with a malformed body, as without this library:
-it throws a plain `SyntaxError`, the same that an upstream's answer gives.
-`validator('json', ...)` answers with the 400.
+Anything else is a 500, except a [socket error](#socket--system-errors), which is a 502, 503
+or 504: also after `ctx.throw(err)`, which writes a 500 on whatever has no status.
+
+On Hono a malformed body is a 500 in `await c.req.json()`, as without this library: that
+throws a plain `SyntaxError`, the same that an upstream's answer gives. `validator('json', ...)`
+answers with the 400.
 
 Some middleware puts a bare `status` on its errors, exactly like an SDK (`express-jwt`,
 `express-oauth2-jwt-bearer`, `express-openapi-validator`), or none (`multer`). One line
@@ -747,7 +749,7 @@ shows the complete reference. Key entry points:
 The wire format and semantics are defined in a language-agnostic, versioned
 specification: [`spec/SPEC.md`](spec/SPEC.md) (spec v1.2). An implementation in any
 language conforms when it does what the specification says and passes its
-[test vectors](spec/vectors/vectors.json): 105 cases and the registry of statuses,
+[test vectors](spec/vectors/vectors.json): 106 cases and the registry of statuses,
 covering the envelopes, exposure/sanitization rules, RFC 9457 output, system-error
 mapping, pagination and casing. This TypeScript library is the reference implementation
 and replays the vectors in its own test suite (`tests/conformance.test.ts`).

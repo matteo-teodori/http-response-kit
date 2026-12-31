@@ -502,6 +502,26 @@ describe('our own response is a proof too', () => {
         expect((await send('/declared')).status).toBe(409); // what an error declares comes first
     });
 
+    it('but a 500 does not hide the socket error behind it, on our response or on the error of a plugin', async () => {
+        const down = Object.assign(new Error('connect ECONNREFUSED secret:5432'), { code: 'ECONNREFUSED', syscall: 'connect' });
+        const api = createApi();
+        const app = express();
+        app.get('/', (_req, res) => { res.status(500); throw down; });
+        app.use(api.express.errorHandler(quiet));
+        const proxy = Fastify();
+        proxy.setErrorHandler(api.fastify.errorHandler(quiet));
+        // What @fastify/reply-from makes, and with it @fastify/http-proxy.
+        proxy.get('/', async () => { throw Object.assign(new Error(down.message, { cause: down }), { name: 'FastifyError', code: 'FST_REPLY_FROM_INTERNAL_SERVER_ERROR', statusCode: 500 }); });
+        const hono = new Hono();
+        hono.onError(api.hono.errorHandler(quiet));
+        hono.get('/', () => { throw new HTTPException(500, { message: 'secret', cause: down }); });
+        const answers = [(await (await serve(app))('/')).json, (await proxy.inject('/')).json(), await (await hono.request('/')).json()];
+        for (const answer of answers) {
+            expect(answer).toMatchObject({ status_code: 502, error: { code: 'ECONNREFUSED' } });
+            expect(JSON.stringify(answer)).not.toContain('secret');
+        }
+    });
+
     it('a failure after that is still logged: nobody chose a 404 for a TypeError, or for the 401 of an upstream', async () => {
         for (const failure of [new TypeError('order is undefined'), Object.assign(new Error('key expired'), { statusCode: 401 })]) {
             const lines: string[] = [];

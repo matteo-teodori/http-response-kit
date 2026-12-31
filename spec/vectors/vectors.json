@@ -1825,6 +1825,28 @@
       }
     },
     {
+      "name": "system-code-under-a-500",
+      "description": "A 500 that is not exposed declares nothing: the code wins",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "connect ECONNREFUSED 10.0.0.5:5432",
+        "systemCode": "ECONNREFUSED",
+        "declaredStatus": 500
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "code": "ECONNREFUSED",
+          "details": "The server received an invalid response from an upstream server."
+        }
+      }
+    },
+    {
       "name": "system-code-omitted",
       "description": "hideSystemErrorCodes omits the code of a hidden system error",
       "method": "fromError",

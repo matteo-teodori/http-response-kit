@@ -63,12 +63,18 @@ const missingFile = () => {
     return Object.assign(new Error(`ENOENT: no such file or directory, stat '${path}'`), { errno: -2, code: 'ENOENT', syscall: 'stat', path });
 };
 
+/** What a client of a database, or `fetch`, throws when the other side does not listen. */
+const refusedConnection = () => Object.assign(new Error('connect ECONNREFUSED secret:5432'), { code: 'ECONNREFUSED', syscall: 'connect' });
+
 /** Errors whose status was chosen for our client. */
 export const believed: ForeignCase[] = [
     { what: 'http-errors 404', make: () => createError(404, 'No such order'), status: 404, text: 'No such order' },
     { what: 'http-errors 503', make: () => createError(503, 'secret pool exhausted'), status: 503 },
     { what: 'a 404 that hides its text, as `send` makes them', make: () => createError(404, new Error('ENOENT /srv/secret/a.png'), { expose: false }), status: 404 },
     { what: 'a missing file, as koa-send makes a 404 of it', make: () => createError(404, missingFile()), status: 404 },
+    { what: 'a refused connection, on which http-errors writes a 500: nobody chose that', make: () => createError(refusedConnection()), status: 502 },
+    { what: 'a refused connection that somebody made a 503', make: () => createError(503, refusedConnection()), status: 503 },
+    { what: 'a 500 that is public on purpose, about a refused connection', make: () => createError(500, 'We cannot reach your bank', { expose: true, cause: refusedConnection() }), status: 500, text: 'We cannot reach your bank' },
     { what: 'raw-body: our client hung up', make: () => createError(400, 'request aborted', { code: 'ECONNABORTED' }), status: 400, text: 'request aborted' },
     { what: 'http-errors around an application error', make: () => createError(409, new CouponError('Coupon expired')), status: 409, text: 'Coupon expired' },
     { what: 'http-errors around an error of another copy of http-errors', make: () => createError(new OtherNotFound('No such order')), status: 404, text: 'No such order' },

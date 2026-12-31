@@ -173,8 +173,9 @@ CERT_UNTRUSTED for a certificate refused for a reason without a name (`UNSPECIFI
 An error that declares an HTTP status for the client MUST keep it, whatever its code: a
 request aborted by our own client is a 400 even when it carries ECONNABORTED. It shows
 its text as section 4 says, no platform code, and no delay but its own. The text of a
-failed system call, which names paths and addresses, SHOULD stay hidden here too. Any
-other error is by default a 500.
+failed system call, which names paths and addresses, SHOULD stay hidden here too. A 500
+that is not exposed declares nothing, because libraries write it on whatever has no
+status: there the code wins. Any other error is by default a 500.
 
 The lookup MUST traverse nested error causes (the error and at least four levels of
 `cause`, with a bound) so wrapped failures (e.g. `fetch failed`) are recognized.
@@ -267,9 +268,9 @@ more precise status.
   `metadata`, `timestamp`, `retry_after` and casing have no place in RFC 9457 output.
 - Section 8: more codes MUST be mapped, those of certificates (1.1 said "TLS cert errors")
   and of DNS queries among them. Failures without a code MUST be reported with the closest
-  one. A status declared for the client MUST win over the code; the text of a failed system
-  call SHOULD stay hidden even then. The lookup MUST reach at least the fourth nested cause.
-  Hiding the code is allowed.
+  one. A status declared for the client MUST win over the code, except a 500 that is not
+  exposed; the text of a failed system call SHOULD stay hidden even then. The lookup MUST
+  reach at least the fourth nested cause. Hiding the code is allowed.
 - Section 9: cursor `limit` and `total` MUST be normalized, or omitted when null; an empty
   or null next cursor means that there is no next page, and is sent as it is; numeric
   strings MUST keep their value.

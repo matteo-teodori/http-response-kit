@@ -107,7 +107,7 @@ function readError(err: unknown, exchange: Exchange): HttpError {
         if (claimed !== undefined && isError(err) && exchange.isNative(error)) {
             return adoptError(error, claimed, error.headers ?? exchange.nativeHeaders?.(error));
         }
-        const ours = claimedStatus({ status: exchange.status?.(error) });
+        const ours = claimedStatus({ status: exchange.status?.(error), cause: err });
         if (ours !== undefined) {
             // The status, not the text: that can still be an upstream's.
             return wrapError(err, ours, { expose: ours < 500 ? false : undefined, retryAfter: null });

@@ -17,6 +17,7 @@
  */
 
 import { type HttpError, isError, parseRetryAfter, wrapError } from './HttpError';
+import { findSystemErrorCode } from './system-errors';
 
 /** What other libraries put on their errors: nothing here can be taken for granted. */
 export type ForeignError = Readonly<Record<string, unknown>>;
@@ -27,12 +28,17 @@ const ERROR_HEADERS: ReadonlySet<string> = new Set([
     'upgrade', 'connection', 'accept', 'accept-encoding', 'accept-patch', 'accept-post',
 ]);
 
-/** The 4xx or 5xx an error claims for itself. A claim, not a proof. */
+/**
+ * The 4xx or 5xx an error claims for itself. A claim, not a proof. A 500 is not even that when a system
+ * error is behind it: http-errors and Fastify write one on whatever has no status. Unless it is public,
+ * which nobody writes by default.
+ */
 export function claimedStatus(error: unknown): number | undefined {
-    const { status, statusCode } = Object(error) as ForeignError;
-    return [status, statusCode].find(
+    const { status, statusCode, expose } = Object(error) as ForeignError;
+    const claimed = [status, statusCode].find(
         (code): code is number => Number.isInteger(code) && (code as number) >= 400 && (code as number) <= 599
     );
+    return claimed === 500 && expose !== true && findSystemErrorCode(error) !== undefined ? undefined : claimed;
 }
 
 /** The status of an error that its maker declared client-facing with a boolean `expose` (proof 1). */
