@@ -39,7 +39,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 | The error has a header that Node cannot send, or `metadata` or validation issues that JSON cannot carry: a BigInt, a cycle | 500, or the framework's own page | its own |
 | `retryAfter` is a fraction, as when a limiter divides milliseconds | 500 | its own, and the delay is rounded up |
 | Fastify: a schema with `$async`, or a validator wired by hand (Zod, Valibot, Joi, Yup, Superstruct), refuses the request | 500 | 422 |
-| Fastify: `@fastify/response-validation` refuses an answer of yours | 422 | 500 |
+| Fastify: `@fastify/response-validation` refuses an answer of yours, or you attach the issues, as `validation`, to an error that has no 4xx status | 422 | 500 |
 | Hono: a redirect that is thrown, `new HTTPException(302, { res: c.redirect('/login') })` | 500 | the redirect |
 | Koa: a bare 404 or 405, with the new not-found handler | plain text | the same, in the contract |
 

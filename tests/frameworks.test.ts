@@ -624,6 +624,28 @@ describe('fastify 5: requests that do not match their schema', () => {
         }
     });
 
+    it('takes a list that a handler attaches by itself for the client\'s mistake when the error says so, with a 4xx', async () => {
+        const app = start();
+        const members: Record<string, object> = { '/400': { statusCode: 400 }, '/422': { status: 422 }, '/500': { statusCode: 500 }, '/none': {} };
+        for (const [url, status] of Object.entries(members)) {
+            app.post(url, async (request) => {
+                const validate = request.compileValidationSchema({ type: 'object', required: ['email'] });
+                if (!validate(request.body)) throw Object.assign(new Error('Invalid contact'), status, { validation: validate.errors });
+            });
+        }
+        app.post('/whole', async () => { throw Object.assign(new Error('Empty'), { statusCode: 400, validation: [{ instancePath: '', message: 'is empty' }] }); });
+        for (const url of ['/400', '/422']) {
+            expect(await errorOf(app, url, {}), url).toMatchObject({ message: 'Invalid contact', errors: [{ field: 'email', code: 'required' }] });
+        }
+        expect(fields(await errorOf(app, '/whole', {}))).toEqual(['(body)']);
+        // Without it the list can be about OUR answer: a serializer wired by hand throws one just like that.
+        for (const url of ['/500', '/none']) {
+            const res = await app.inject({ method: 'POST', url, payload: {} });
+            expect(res.statusCode, url).toBe(500);
+            expect(res.payload, url).not.toMatch(/contact|email/);
+        }
+    });
+
     it('does not take for an invalid request the answer of an upstream that the handler validates', async () => {
         const app = start();
         app.get('/', async () => { throw Object.assign(new Error('secret'), { issues: [{ path: ['secret'], message: 'secret' }] }); });

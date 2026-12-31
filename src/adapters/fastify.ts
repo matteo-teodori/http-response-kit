@@ -82,11 +82,14 @@ function fieldOf({ instancePath = '', path = instancePath, params }: SchemaIssue
  * It marks whatever comes out of a validator, a bug or a database that is down included: that
  * error must also say what it is.
  */
-function issuesOf({ name, message, validation, validationContext, issues, errors }: ForeignError): SchemaIssue[] | undefined {
-    // Without that mark it is not the request: @fastify/response-validation lists in `validation` what is
-    // wrong with OUR answer, and that is a 500.
-    if (typeof validationContext !== 'string') return undefined;
-    if (Array.isArray(validation)) return validation;
+function issuesOf(error: ForeignError): SchemaIssue[] | undefined {
+    const { name, message, validation, validationContext, issues, errors } = error;
+    const isMarked = typeof validationContext === 'string';
+    // Without that mark a handler has validated by itself, and must say with a 4xx that the request is wrong:
+    // what is wrong with OUR answer is listed in the same place, with a 500 or with no status at all, by
+    // @fastify/response-validation for one.
+    if (Array.isArray(validation) && (isMarked || (claimedStatus(error) ?? 500) < 500)) return validation;
+    if (!isMarked) return undefined;
     if (Array.isArray(issues)) return issues; // Zod, Valibot
     if (validation === true && Array.isArray(errors)) return errors; // AJV, for a schema with `$async`
     // Joi, Yup, Superstruct
@@ -101,11 +104,12 @@ function validationError(error: unknown, options: AdapterOptions): HttpError | u
         return undefined;
     }
 
-    const { message, validation, validationContext } = error as ForeignError & { validationContext: string };
+    const { message, validation, validationContext } = error as ForeignError;
+    const part = typeof validationContext === 'string' ? validationContext : 'body';
     // Cut before converting: there can be half a million of them.
     const max = options.maxValidationErrors ?? options.kit?.getConfig().maxValidationErrors ?? MAX_VALIDATION_ERRORS;
     const errors = found.slice(0, max).map((issue) => ({
-        field: fieldOf(issue, validationContext),
+        field: fieldOf(issue, part),
         message: issue.message ?? 'Invalid value',
         code: issue.keyword ?? issue.code,
     }));

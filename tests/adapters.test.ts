@@ -183,7 +183,6 @@ describe('Fastify adapter', () => {
         const ajvError = {
             statusCode: 400,
             message: "body/email must match format \"email\"",
-            validationContext: 'body',
             validation: [{ instancePath: '/email', message: 'must match format "email"', keyword: 'format' }],
         };
         const reply = mockReply();
@@ -199,7 +198,6 @@ describe('Fastify adapter', () => {
         const ajvError = {
             statusCode: 400,
             message: 'bad',
-            validationContext: 'body',
             validation: [{ instancePath: '/email', message: 'invalid', keyword: 'format' }],
         };
         const reply = mockReply();

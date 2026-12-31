@@ -330,7 +330,8 @@ Requests that do not match their schema get structured `errors` and the same **4
 `HttpError` returned by `schemaErrorFormatter` is sent as it is. A validator wired by hand is
 understood when its error comes from Zod, Valibot, Joi, Yup or Superstruct. Whatever else it
 gives or throws can be a bug, and is a 500: from another library, make an
-`HttpError.validation()`.
+`HttpError.validation()`. A handler that validates by itself can do the same, or attach the
+issues, as `validation`, to an error with a 4xx status.
 
 A route may document its errors in its response schema: the adapter's answers do not pass
 through it, so they arrive complete. The Zod type provider does not accept JSON Schema, but
