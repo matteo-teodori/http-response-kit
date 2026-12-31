@@ -1,0 +1,34 @@
+{
+    "$schema": "./node_modules/oxlint/configuration_schema.json",
+    // What eslint:recommended and typescript-eslint:recommended check: `correctness` has most of
+    // their rules, the others are listed. The plugins that oxlint turns on by itself are left out,
+    // because their rules change from one release to the next.
+    "plugins": ["typescript"],
+    "categories": { "correctness": "error" },
+    "rules": {
+        "no-array-constructor": "error",
+        "no-case-declarations": "error",
+        "no-empty": "error",
+        "no-fallthrough": "error",
+        "no-prototype-builtins": "error",
+        "no-regex-spaces": "error",
+        "no-unexpected-multiline": "error",
+        "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_", "ignoreRestSiblings": true }],
+        "no-useless-assignment": "error",
+        "no-var": "error",
+        "prefer-const": "error",
+        "prefer-rest-params": "error",
+        "prefer-spread": "error",
+        "preserve-caught-error": "error",
+        "typescript/ban-ts-comment": "error",
+        "typescript/consistent-type-imports": ["error", { "fixStyle": "inline-type-imports" }],
+        "typescript/no-empty-object-type": "error",
+        "typescript/no-namespace": "error",
+        "typescript/no-require-imports": "error",
+        "typescript/no-unnecessary-type-constraint": "error",
+        "typescript/no-unsafe-function-type": "error"
+    },
+    "overrides": [
+        { "files": ["**/*.cjs"], "rules": { "typescript/no-require-imports": "off" } }
+    ]
+}
