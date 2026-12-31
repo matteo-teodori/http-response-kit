@@ -212,8 +212,8 @@ try {
   await fetch('http://upstream.internal/api');
 } catch (err) {
   throw HttpError.fromError(err);
-  // -> 502, error.code: 'ECONNREFUSED', client sees only the generic message,
-  //    full "connect ECONNREFUSED 10.0.0.5:80" stays on the instance for logs
+  // -> 502, error.code: 'ECONNREFUSED', and the generic message. "connect ECONNREFUSED
+  //    10.0.0.5:80" is in the `cause`: log the error itself, not only its message.
 }
 ```
 
@@ -264,19 +264,25 @@ Prefer the individual subpaths? Import them directly, but pass `{ kit }` explici
 import { errorHandler, notFoundHandler } from 'http-response-kit/express';
 
 app.use(notFoundHandler());
-app.use(errorHandler({ kit, onError: (err, id) => logger.error({ err, requestId: id }) }));
+app.use(errorHandler({
+  kit,
+  onError: (err, requestId) => logger[err.isServerError() ? 'error' : 'info']({ err, requestId }),
+}));
 ```
 
 Every adapter answers with the headers of the error (`Retry-After`, ...), echoes the
 request id as `request_id`, and emits Problem Details when `format: 'problem'` is
-configured. `onError` is called with every error that reaches the handler, also when it is
-too late for an answer, and may be async. Without it, or if it fails, unexpected errors go
-to the framework's own log: `request.log` on Fastify, the `error` event on Koa,
-`console.error` on Express and Hono. A monitoring agent that listens to that event, as
-Sentry does, needs it from your hook too: `onError: (err) => koaApp.emit('error', err)`.
+configured. The id comes from the `x-request-id` header; `requestIdHeader` names another.
 
-On Fastify and Hono an unknown route does not pass through the error handler: give
-`notFoundHandler()` the same options.
+Unexpected errors go to the framework's own log: `console.error` on Express and Hono, the
+`error` event on Koa, `request.log` on Fastify, **which is silent until you pass `logger`**.
+With `onError` the log is yours: it is called with every error that reaches the handler, 404s
+included, also when it is too late for an answer. It may be async. If it fails, the
+framework's log is used.
+
+On Fastify and Hono an unknown route does not reach the error handler: give
+`notFoundHandler()` the same options. On Koa a monitoring agent such as Sentry listens to the
+`error` event, and needs it from your hook too: `onError: (err) => koaApp.emit('error', err)`.
 
 ### Express 4 async routes
 
@@ -301,6 +307,7 @@ import Fastify from 'fastify';
 
 const onError = fastifyErrors.errorHandler();
 const server = Fastify({
+  logger: true,                     // without it nobody sees an unexpected error
   frameworkErrors: onError,         // malformed or too long URLs, refused before any route
   requestIdHeader: 'x-request-id',  // request.id, your log and `request_id` are then the same
 });
@@ -637,28 +644,27 @@ const kit = createResponseKit({
 });
 ```
 
-## Usage with Express (manual, without adapter)
+## Without an adapter
+
+Status, headers and body come from the error, whatever sends them. A handler for Next.js,
+Workers, Bun or Deno:
 
 ```typescript
-import type { NextFunction, Request, Response } from 'express';
+import { createResponseKit, HttpError } from 'http-response-kit';
 
-const api = createResponseKit();
+const kit = createResponseKit();
 
-app.get('/users/:id', async (req, res, next) => {
+export async function GET(request: Request) {
   try {
-    const user = await findUser(req.params.id);
+    const user = await findUser(new URL(request.url).searchParams.get('id') ?? '');
     if (!user) throw HttpError.notFound('User not found');
-    res.json(api.ok(user));
+    return Response.json(kit.ok(user));
   } catch (err) {
-    next(err);
+    const error = HttpError.fromError(err);
+    if (error.isServerError()) console.error(err); // the client is told nothing: somebody must be
+    return Response.json(kit.error(error), { status: error.code, headers: error.getHeaders() });
   }
-});
-
-app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
-  if (res.headersSent) return next(err);
-  const error = HttpError.fromError(err);
-  res.status(error.code).set(error.getHeaders()).json(api.error(error));
-});
+}
 ```
 
 `getHeaders()` matters: without it a 401 leaves without `WWW-Authenticate` and a 429

@@ -20,8 +20,10 @@ export interface AdapterOptions {
     /** Request header carrying the correlation id (default: "x-request-id") */
     requestIdHeader?: string | undefined;
     /**
-     * Called with every handled error — hook your logger here. It may be async. Without
-     * it, unexpected errors go to the framework's own error log. One that throws or
+     * Called with every error that reaches the handler, 404s included — hook your logger
+     * here. (On Fastify and Hono an unknown route does not reach it: give `notFoundHandler()`
+     * the same options.) It may be async. Without it, unexpected errors go to the framework's
+     * own error log, which on Fastify is silent until you pass `logger`. One that throws or
      * rejects never affects the answer: the kit's `onHookError` is told or, without it,
      * `console.error`, and the error is logged as if there were no hook.
      */
