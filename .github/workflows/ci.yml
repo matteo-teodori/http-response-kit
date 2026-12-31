@@ -16,8 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every major that `engines` promises, the deprecated 20 included.
-        node: [20, 22, 24, 26]
+        # Every major that `engines` promises and the tools support. `lts/*` is 26 for now, and
+        # brings in the next one without an edit.
+        node: [22, 24, 26, lts/*]
         os: [ubuntu-latest]
         include:
           - node: 26
@@ -31,28 +32,29 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run test:coverage
-      - run: npm run build
-      # Exercise the COMPILED artifact in real CJS + ESM + mixed mode.
-      # This is what catches the C1/H5 class of defects that src-only tests miss.
-      - run: npm run test:dist
+      # Types, lint, tests, build, and the tests of the built package: what everybody runs before a push.
+      - run: npm run ci
 
-  package:
-    name: Package (types & manifest)
+  # The library runs on these versions too, the tools do not: a newer Node builds the package, and
+  # these test what came out. When the tools drop one of the versions above, it moves here.
+  built:
+    name: Node ${{ matrix.node }}, the built package
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version: lts/*
           cache: npm
       - run: npm ci
       - run: npm run build
-      # Blocking gates for packaging correctness (H3):
-      # - are-the-types-wrong: no type/runtime resolution mismatch
-      # - publint: manifest / exports sanity
-      - run: npm run check:package
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm run test:dist
