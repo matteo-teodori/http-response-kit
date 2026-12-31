@@ -79,6 +79,7 @@ const onHono = (App: typeof Hono) => async (setup: Setup): Promise<Send> => {
     const app = new App();
     app.onError(api.hono.errorHandler(options));
     app.notFound(api.hono.notFoundHandler(options));
+    app.use(async (_c, next) => { await next(); }); // any middleware: with one, Hono merges the headers in another way
     app.get('/fail', async (c) => { await setup.fail?.((name, value) => { c.header(name, value); }); return c.text('no failure'); });
     return async (path, init) => read(await app.request(path, init));
 };

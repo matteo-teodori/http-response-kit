@@ -254,6 +254,15 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
         expect((await after({ 'Content-Range': 'bytes */9' })).headers.get('content-range')).toBe('bytes */9'); // for a 416
     });
 
+    it('sends the header of the error, not the same one that the response already had', async () => {
+        const before = { 'WWW-Authenticate': 'Basic', 'Cache-Control': 'private', 'Set-Cookie': 'csrf=1' };
+        const own = { 'WWW-Authenticate': 'Bearer error="invalid_token"', 'Cache-Control': 'no-store', 'Set-Cookie': 'session=; Max-Age=0' };
+        const send = await start({ fail: (setHeader) => { for (const [k, v] of Object.entries(before)) setHeader(k, v); throw new HttpError(401, { headers: own }); } });
+        const { headers } = await send('/fail');
+        expect([headers.get('www-authenticate'), headers.get('cache-control')]).toEqual([own['WWW-Authenticate'], 'no-store']);
+        expect(headers.getSetCookie()).toContain(own['Set-Cookie']); // Fastify sends both cookies
+    });
+
     it('limits the validation issues, but not those of an error with its own limit', async () => {
         const issues = Array.from({ length: 5 }, (_, i) => ({ field: `f${i}`, message: 'Required' }));
         const options = { onError: () => undefined, maxValidationErrors: 2 };

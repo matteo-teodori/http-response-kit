@@ -82,6 +82,9 @@ export function honoErrorHandler(options: AdapterOptions = {}) {
             log: logToConsole,
         }, options);
 
+        // Once there is a `c.res`, and reading its headers made one, Hono puts those over the headers of the
+        // answer that we return: a `Retry-After`, or the cookie that ends a session, would be the old one.
+        for (const name of Object.keys(payload.headers)) c.header?.(name, undefined);
         return c.json(payload.body, payload.status, {
             'Content-Type': payload.contentType,
             ...payload.headers,
