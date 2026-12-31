@@ -41,6 +41,8 @@ describe('createResponseKit (isolated instances)', () => {
         kit.configure({ isDevelopment: undefined, casing: undefined, customMessages: { 500: 'b' } });
         expect(kit.getConfig()).toMatchObject({ isDevelopment: false, casing: 'camel', customMessages: { 404: 'a', 500: 'b' } });
         expect(createResponseKit({ casing: undefined }).getConfig().casing).toBe('snake');
+        kit.configure({ customMessages: { 404: 'later' } });
+        expect(kit.getConfig().customMessages).toEqual({ 404: 'later', 500: 'b' });
     });
 
     it('nothing handed out can change a kit, or all of them', () => {
@@ -59,6 +61,29 @@ describe('createResponseKit (isolated instances)', () => {
         expect(pagination.totalPages).toBe(2);
         expect(pagination.hasNext).toBe(true);
         expect(pagination.hasPrev).toBe(false);
+    });
+
+    it('should stop camel casing at the envelope: data and metadata belong to the application, at any depth', () => {
+        const kit = createResponseKit({ casing: 'camel', includeTimestamp: false });
+        const mine = { user_id: 1, past_orders: [{ order_id: 7 }] };
+        expect(kit.success({ data: mine, metadata: { ...mine, pagination: { total_pages: 1 } } })).toEqual({
+            success: true, statusCode: 200, data: mine, metadata: { ...mine, pagination: { totalPages: 1 } },
+        });
+        expect(kit.error(HttpError.conflict('Taken', mine)).metadata).toEqual(mine);
+        expect(kit.success({ metadata: { pagination: [mine] } }).metadata).toEqual({ pagination: [mine] }); // a list of the application's
+    });
+
+    it('should have a method for each common success, with its status, data and message', () => {
+        const kit = createResponseKit({ includeTimestamp: false });
+        const body = (status_code: number) => ({ success: true, status_code, data: [1], message: 'Done' });
+        expect(kit.ok([1], 'Done')).toEqual(body(200));
+        expect(kit.created([1], 'Done')).toEqual(body(201));
+        expect(kit.accepted([1], 'Done')).toEqual(body(202));
+        expect(kit.partialContent([1], 'Done')).toEqual(body(206));
+        expect(kit.noContent()).toEqual({ success: true, status_code: 204 });
+        expect(kit.notModified()).toEqual({ success: true, status_code: 304 });
+        expect(kit.paginated([1], { page: 1, limit: 1, total: 9, totalPages: 2 }, 'Done')).toMatchObject({ ...body(200), metadata: { pagination: { total_pages: 2 } } });
+        expect(kit.paginatedCursor([1], {}, 'Done')).toMatchObject(body(200));
     });
 
     it('should support cursor pagination', () => {
@@ -83,6 +108,18 @@ describe('createResponseKit (isolated instances)', () => {
         });
         expect(kit.error(HttpError.notFound()).error.message).toBe('Not found');
         expect(kit.error(HttpError.badRequest('Bad')).error.message).toBe('Bad');
+    });
+
+    it('should let customMessages and messageResolver speak in both formats, for a hidden 5xx too', () => {
+        const texts = (config: KitConfig, err: unknown) => {
+            const kit = createResponseKit({ customMessages: { 404: 'Nothing here', 500: 'Try later' }, ...config });
+            return [kit.error(err).error.message, kit.problem(err).detail];
+        };
+        expect(texts({}, HttpError.notFound())).toEqual(['Nothing here', 'Nothing here']);
+        expect(texts({}, new Error('secret'))).toEqual(['Try later', 'Try later']);
+        const messageResolver: KitConfig['messageResolver'] = (e) => `errors.${e.type}`;
+        expect(texts({ messageResolver }, HttpError.notFound('No user 42'))).toEqual(['errors.not_found', 'errors.not_found']);
+        expect(texts({ messageResolver }, new Error('secret'))).toEqual(['errors.internal_server_error', 'errors.internal_server_error']);
     });
 
     it('should apply metadataSanitizer', () => {
@@ -120,6 +157,20 @@ describe('createResponseKit (isolated instances)', () => {
         expect(problem.status).toBe(404);
         expect(problem.detail).toBe('User missing');
         expect(problem.instance).toBe('/users/1');
+    });
+
+    it('should give each format what it has a place for', () => {
+        const responseTransformer = vi.fn((r: Record<string, unknown>) => r);
+        const kit = createResponseKit({ responseTransformer });
+        const err = new HttpError(429, { instance: '/orders/7', type: 'urn:problem:quota', metadata: { plan: 'free' } });
+        expect(kit.problem(err)).toEqual({ type: 'urn:problem:quota', title: err.title, status: 429, detail: err.details, instance: '/orders/7' });
+        expect(responseTransformer).not.toHaveBeenCalled();
+        const { type, title, details } = err;
+        expect(kit.error(err)).toEqual({
+            success: false, status_code: 429, timestamp: expect.any(String), retry_after: 60, metadata: { plan: 'free' },
+            error: { type, title, message: details, details },
+        });
+        expect(responseTransformer).toHaveBeenCalledOnce();
     });
 
     it('should include validation errors and errorCode in error responses', () => {

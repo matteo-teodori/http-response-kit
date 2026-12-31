@@ -43,6 +43,14 @@ describe('RFC 9457 Problem Details', () => {
         expect(problem.balance).toBe(30);
     });
 
+    it('what a call says wins over the error, and over the kit', () => {
+        const err = new HttpError(404, { message: 'No user 42', instance: '/error' });
+        expect(err.toProblemDetails()).toMatchObject({ detail: 'No user 42', instance: '/error' });
+        expect(err.toProblemDetails({ expose: false, instance: '/call' })).toMatchObject({ detail: err.details, instance: '/call' });
+        const kit = createResponseKit({ problemTypeBase: 'https://kit.io' });
+        expect(kit.problem(err, { typeBase: 'https://call.io' }).type).toBe('https://call.io/not_found');
+    });
+
     it('extensions must not override reserved members', () => {
         const problem = new HttpError(404, { extensions: { status: 200 } }).toProblemDetails({ extensions: { title: 'x' } });
         expect(problem).toMatchObject({ status: 404, title: 'Not Found' });
@@ -74,6 +82,7 @@ describe('RFC 9457 Problem Details', () => {
                 accounts: ['/account/1'],
             });
             expect(outOfCredit.toProblemDetails()).toMatchObject({ type: 'about:blank', title: 'Forbidden' });
+            expect(new HttpError(403, { type: 'billing/no-credit' }).toProblemDetails({ typeBase }).type).toBe(`${typeBase}/billing/no-credit`);
         });
 
         it.each(['https://other.io/p', 'urn:problem:x', '/probs/x'])('the URI %s is sent as it is', (type) => {
@@ -122,6 +131,7 @@ describe('RFC 9457 Problem Details', () => {
         const problem = toProblem('boom');
         expect(problem.status).toBe(500);
         expect(isProblemDetails(problem)).toBe(true);
-        expect(isProblemDetails({})).toBe(false);
+        for (const missing of ['type', 'title', 'status']) expect(isProblemDetails({ ...problem, [missing]: undefined }), missing).toBe(false);
+        for (const other of [null, undefined, 'text', []]) expect(isProblemDetails(other)).toBe(false);
     });
 });

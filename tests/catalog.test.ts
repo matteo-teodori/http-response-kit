@@ -59,8 +59,13 @@ describe('createErrorCatalog', () => {
         expect(() => createErrorCatalog({ TYPO: { status: 4040 } })).toThrow(RangeError);
     });
 
-    it('should pass through options (metadata, retryAfter)', () => {
-        const err = Errors.USER_NOT_FOUND(undefined, { metadata: { id: 42 } });
-        expect(err.metadata).toEqual({ id: 42 });
+    it('should take the other options of an error, which win over the entry', () => {
+        const { DOWN } = createErrorCatalog({
+            DOWN: { status: 503, message: 'entry', expose: true, type: 'entry', title: 'entry', metadata: { from: 'entry' }, extensions: { from: 'entry' } },
+        });
+        const cause = new Error('refused');
+        const options = { expose: false, type: 'call', title: 'call', metadata: { from: 'call' }, extensions: { from: 'call' }, retryAfter: 7, instance: '/x', headers: { 'X-A': '1' }, cause };
+        const { type: problemType, title: problemTitle, ...others } = options;
+        expect(DOWN('call', options)).toMatchObject({ message: 'call', problemType, problemTitle, ...others });
     });
 });

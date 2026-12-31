@@ -32,6 +32,13 @@ describe('Security: expose semantics', () => {
         expect(rate.getHeaders()['Retry-After']).toBe('42');
     });
 
+    it('what is written for the client leaves with a hidden error too', () => {
+        const err = new HttpError(502, { message: 'secret', errorCode: 'BILLING_DOWN', instance: '/invoices/7', headers: { 'X-Incident': 'inc-7' } });
+        expect(kit.error(err).error).toMatchObject({ code: 'BILLING_DOWN', message: err.details });
+        expect(kit.problem(err)).toMatchObject({ code: 'BILLING_DOWN', detail: err.details, instance: '/invoices/7' });
+        expect(err.getHeaders()).toEqual({ 'X-Incident': 'inc-7' });
+    });
+
     it('cause chain is tracked but not leaked', () => {
         const root = new Error('root');
         const wrapped = HttpError.fromError(new Error('mid', { cause: root }));
@@ -50,9 +57,15 @@ describe('Security: exposeServerErrors means the same in both formats', () => {
         ['a 5xx', HttpError.internalServerError('pool exhausted')],
         ['an unknown error', new Error('pool exhausted')],
         ['a 503 of http-errors, which marks every 5xx `expose: false`', createError(503, 'pool exhausted')],
+        ['a 500 of http-errors', createError(500, 'pool exhausted')],
     ])('it shows %s', (_label, error) => {
         expect(texts(error)).toEqual(['pool exhausted', 'pool exhausted']);
         expect(texts(error, { expose: false })).not.toContain('pool exhausted');
+    });
+
+    it('it shows the data of a 5xx too', () => {
+        const err = new HttpError(502, { extensions: { shard: 7 }, validationErrors: [{ field: 'ledger', message: 'Required' }] });
+        for (const body of [open.error(err), open.problem(err)]) expect(JSON.stringify(body)).toMatch(/ledger.*"shard":7/);
     });
 
     it.each([
@@ -181,6 +194,12 @@ describe('Security: a responseTransformer does not cancel toJSON()', () => {
         });
         expect(wire(untangle.ok(node)).data).toEqual({ id: 1 });
         expect(node.self).toBe(node);
+    });
+
+    it('gives the hook a copy of the arrays too, inside an object without a prototype as well', () => {
+        const data = Object.assign(Object.create(null) as { list: number[] }, { list: [1] });
+        createResponseKit({ responseTransformer: (r) => { (r.data as typeof data).list.push(2); return r; } }).ok(data);
+        expect(data.list).toEqual([1]);
     });
 
     it('keeps an own __proto__ key as data', () => {
