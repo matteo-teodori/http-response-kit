@@ -564,11 +564,11 @@ describe('fastify 5: requests that do not match their schema', () => {
         expect(seen[0]!.validationErrors).toHaveLength(1000);
     });
 
-    it('bounds it with the limit of the kit, also when that is higher', async () => {
+    it.each([[undefined, 1200], [3, 3]])('bounds it with the limit of the kit, also when that is higher, unless the adapter has its own: %s', async (own, sent) => {
         const app = Fastify({ ajv: { customOptions: { allErrors: true } } });
-        app.setErrorHandler(createApi({ maxValidationErrors: 1500 }).fastify.errorHandler(quiet));
+        app.setErrorHandler(createApi({ maxValidationErrors: 1500 }).fastify.errorHandler({ ...quiet, maxValidationErrors: own }));
         app.post('/', { schema: { body: { type: 'array', items: { type: 'object' } } } }, async () => ({}));
-        expect((await errorOf(app, '/', Array(1200).fill(1))).errors).toHaveLength(1200);
+        expect((await errorOf(app, '/', Array(1200).fill(1))).errors).toHaveLength(sent);
     });
 
     it('understands a validator wired by hand: by its issues, or by the name of its error', async () => {

@@ -110,15 +110,15 @@ describe('The schemas refuse what the kit never sends', () => {
             errorCode: 'QUOTA', metadata: { a: 1 }, validationErrors: [{ field: 'f', message: 'm', code: 'c' }], cause: new Error('x'), instance: '/i',
         });
         const status = casing === 'camel' ? 'statusCode' : 'status_code';
-        // A body with every member there is, the members that it needs, and statuses that it cannot have.
-        const bodies: Array<[string, object, string[], string, number[]]> = [
-            [`success:${casing}`, kit.success({ data: 1, message: 'm', metadata: { a: 1 }, requestId: 'r' }), ['success', status], status, [99, 400, 200.5]],
+        // A body with every member there is, the members that it needs, its first and its last status.
+        const bodies: Array<[string, object, string[], string, number, number]> = [
+            [`success:${casing}`, kit.success({ data: 1, message: 'm', metadata: { a: 1 }, requestId: 'r' }), ['success', status], status, 100, 399],
             [`error:${casing}`, kit.error(err, { requestId: 'r', includeStack: true }),
-                ['success', status, 'error', 'error.type', 'error.title', 'error.message', 'error.errors.0.field', 'error.errors.0.message'], status, [399, 600, 404.5]],
-            ['problem', kit.problem(err, { requestId: 'r' }), ['type', 'title', 'status', 'errors.0.field', 'errors.0.message'], 'status', [99, 600, 404.5]],
+                ['success', status, 'error', 'error.type', 'error.title', 'error.message', 'error.errors.0.field', 'error.errors.0.message'], status, 400, 599],
+            ['problem', kit.problem(err, { requestId: 'r' }), ['type', 'title', 'status', 'errors.0.field', 'errors.0.message'], 'status', 100, 599],
         ];
 
-        it.each(bodies)('%s', (name, body, required, statusName, statuses) => {
+        it.each(bodies)('%s', (name, body, required, statusName, first, last) => {
             const validate = compiled[name] ?? problemValidate;
             assertValid(validate, body, name);
             for (const path of membersOf(body)) {
@@ -128,7 +128,8 @@ describe('The schemas refuse what the kit never sends', () => {
                 if (path.at(-1) === '0') continue;
                 expect(validate(changed(body, path, (parent, key) => { delete parent[key]; })), `no ${label}`).toBe(!required.includes(label));
             }
-            for (const wrong of statuses) expect(validate({ ...body, [statusName]: wrong }), String(wrong)).toBe(false);
+            const accepted = [first - 1, first, first + 0.5, last, last + 1].filter((value) => validate({ ...body, [statusName]: value }));
+            expect(accepted).toEqual([first, last]);
         });
 
         it('dates and URIs that are not, but not an issue with members of its own', () => {
