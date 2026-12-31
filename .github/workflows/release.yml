@@ -1,9 +1,13 @@
 name: Release
 
-# A version tag (v*) tests and packs the package, then publishes that same tarball to npm.
+# A version tag (v*) tests and packs the package, publishes that same tarball to npm, and
+# creates the GitHub release, whose text is the version's section of CHANGELOG.md.
 #
 # The dependencies' code (npm ci, lint, tests, build) only runs in `build`, which holds no
 # credential. `publish` can obtain an npm token through OIDC, and runs nothing but npm.
+# `release` can write to the repository, and runs nothing but gh.
+#
+# Every job can be run again: what is already on npm or on GitHub stays as it is.
 #
 # One-time setup on npmjs.com (no token/secret needed):
 #   Package -> Settings -> Trusted Publisher -> GitHub Actions
@@ -28,9 +32,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Now, because after npm it is too late to correct it.
+      - name: Check that the changelog has this version, with its date
+        run: grep -E "^## \[${GITHUB_REF_NAME#v}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: lts/*
           package-manager-cache: false
       - run: npm ci
       - run: npm run ci
@@ -49,7 +56,7 @@ jobs:
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24 # trusted publishing needs npm >= 11.5.1
+          node-version: lts/* # trusted publishing needs npm >= 11.5.1
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -57,4 +64,28 @@ jobs:
           name: package
       - name: Check that the tag is the version in the tarball
         run: test "$GITHUB_REF_NAME" = "v$(tar -xzOf ./*.tgz package/package.json | jq -r .version)"
-      - run: npm publish ./*.tgz --provenance --access public
+      # npm takes a version only once. When it refuses, all is well if it has this very tarball.
+      - name: Publish to npm
+        run: |
+          npm publish ./*.tgz --provenance --access public || {
+            there=$(npm view "http-response-kit@${GITHUB_REF_NAME#v}" dist.integrity)
+            test "$there" = "sha512-$(openssl dgst -sha512 -binary ./*.tgz | base64 -w 0)"
+          }
+
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the version's section out of the changelog
+        run: awk -v title="## [${GITHUB_REF_NAME#v}]" '/^## /{ found = index($0, title) == 1; next } found' CHANGELOG.md > notes.md
+      - name: Create the GitHub release, unless it exists
+        run: |
+          gh release view "$GITHUB_REF_NAME" ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

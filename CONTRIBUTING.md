@@ -35,13 +35,20 @@ npm run ci          # everything, same as CI
 - Describe **why**, not only what.
 - CI (typecheck, lint, tests, build, compiled-artifact tests on Node 20/22/24/26) must be green.
 
-## Releasing (maintainers)
+## Releasing
 
 1. Choose the version with [SUPPORT.md](SUPPORT.md) at hand: a changed status, member
    or type is not a patch.
-2. Date the entry in `CHANGELOG.md`, run `npm version --no-git-tag-version X.Y.Z`, push
-   to `main` and wait for every workflow to be green.
-3. Tag that commit and push only the tag: `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`.
+2. Date the entry in `CHANGELOG.md`. It becomes the text of the GitHub release, where every
+   line break shows and relative links do not work: one line for each paragraph, whole URLs.
+3. Run `npm version --no-git-tag-version X.Y.Z`, push to `main` and wait for every workflow
+   to be green.
+4. Tag that commit and push only the tag: `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`.
    Never `git push --tags`: every version tag it sends is published.
-4. `release.yml` tests, packs and publishes that tarball to npm with provenance. To see
-   beforehand what it will contain: `npm run build && npm pack --dry-run`.
+
+`release.yml` does the rest: it tests and packs, publishes that tarball to npm with
+provenance, and creates the GitHub release. If it stops halfway, "Re-run failed jobs"
+finishes it. If the code is wrong and npm does not have the version yet, delete the tag
+(`git push origin :refs/tags/vX.Y.Z`), correct, and tag again.
+
+To see beforehand what the package will contain: `npm run build && npm pack --dry-run`.
