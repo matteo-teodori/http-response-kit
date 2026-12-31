@@ -900,7 +900,7 @@ describe('a client that hangs up is a 400, not our 502', () => {
         const app = new Hono();
         app.onError(createApi().hono.errorHandler({ onError: (err) => { seen.push(err); } }));
         app.get('/', (c) => { c.req.raw.signal.throwIfAborted(); return c.text('still there'); });
-        await app.request(new Request('http://localhost/', { signal: AbortSignal.abort('Client connection prematurely closed.') }));
+        await app.request(new globalThis.Request('http://localhost/', { signal: AbortSignal.abort('Client connection prematurely closed.') }));
         expect(seen).toMatchObject([{ code: 400 }]);
     });
 
@@ -920,7 +920,7 @@ describe('a client that hangs up is a 400, not our 502', () => {
         const app = new Hono();
         app.onError(createApi().hono.errorHandler());
         app.get('/', (c) => { c.req.raw.signal.throwIfAborted(); return c.text('still there'); });
-        expect((await app.request(new Request('http://localhost/', { signal: AbortSignal.abort() }))).status).toBe(400);
+        expect((await app.request(new globalThis.Request('http://localhost/', { signal: AbortSignal.abort() }))).status).toBe(400);
         expect(log).not.toHaveBeenCalled();
         log.mockRestore();
     });
@@ -1112,7 +1112,7 @@ describe.each([['hono 4', hono4], ['hono 5', hono5]])('%s', (_name, hono) => {
         app.use(async (c, next) => { await next(); c.header('Set-Cookie', 'sid=1'); });
         app.delete('/', (c) => {
             // What `c.json(kit.noContent(), 204)` is with Hono's server for Node, which leaves it to the first reader to find out.
-            c.res = Object.defineProperties(new Response(), { body: { get: refuse }, headers: { get: refuse } });
+            c.res = Object.defineProperties(new globalThis.Response(), { body: { get: refuse }, headers: { get: refuse } });
             return undefined as never;
         });
         const res = await app.request('/', { method: 'DELETE' });
@@ -1126,7 +1126,7 @@ describe.each([['hono 4', hono4], ['hono 5', hono5]])('%s', (_name, hono) => {
         app.onError(createApi().hono.errorHandler({ onError }));
         app.use(async (c, next) => { c.header('X-Cors', 'yes'); await next(); });
         app.get('/', (c) => { throw new hono.HTTPException(302, { res: c.redirect('/login') }); });
-        app.get('/deep', () => { throw new hono.HTTPException(302, { res: new Response(null, { status: 302, headers: { Location: '/login' } }) }); }); // without a `c`
+        app.get('/deep', () => { throw new hono.HTTPException(302, { res: new globalThis.Response(null, { status: 302, headers: { Location: '/login' } }) }); }); // without a `c`
         for (const path of ['/', '/deep']) {
             const res = await app.request(path);
             expect([res.status, res.headers.get('location'), res.headers.get('x-cors')], path).toEqual([302, '/login', 'yes']);
