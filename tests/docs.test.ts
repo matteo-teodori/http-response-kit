@@ -44,6 +44,11 @@ const TAKEN_FOR_GRANTED: Record<string, string> = {
     rows: `declare const rows: Array<{ field: string; message: string }>;`,
     findUser: `declare function findUser(id: string): Promise<{ id: number } | undefined>;`,
     i18n: `declare const i18n: { t(key: string): string };`,
+    rateLimit: `declare function rateLimit(options: { handler: import('express').RequestHandler }): unknown;`,
+    passport: `declare const passport: { authenticate(strategy: string, options: object): unknown };`,
+    ratelimit: `declare function ratelimit(options: object): unknown;`,
+    zValidator: `declare function zValidator(target: 'json', schema: unknown, hook: (result: { success: true } | { success: false; error: { issues: Array<{ path: PropertyKey[]; message: string }> } }) => void): unknown;`,
+    schema: `declare const schema: unknown;`,
     omit: `declare function omit(from: object, keys: string[]): Record<string, unknown>;`,
 };
 const AMBIENT = `declare module 'express-jwt' { export class UnauthorizedError extends Error {} }`;

@@ -217,7 +217,7 @@ app.use(express.errorHandler({ onError: (err, requestId) => logger.error({ err, 
 fastifyApp.setErrorHandler(fastify.errorHandler());
 fastifyApp.setNotFoundHandler(fastify.notFoundHandler());
 
-// Koa — register both FIRST, in this order
+// Koa — register both FIRST, in this order. Only a request context goes before them
 koaApp.use(koa.errorHandler());
 koaApp.use(koa.notFoundHandler());
 
@@ -237,9 +237,14 @@ app.use(errorHandler({ kit, onError: (err, id) => logger.error({ err, requestId:
 
 Every adapter answers with the headers of the error (`Retry-After`, ...), echoes the
 request id as `request_id`, and emits Problem Details when `format: 'problem'` is
-configured. `onError` is called with every error and may be async. Without it, or if it
-fails, unexpected errors go to the framework's own log: `request.log` on Fastify, the
-`error` event on Koa, `console.error` on Express and Hono.
+configured. `onError` is called with every error that reaches the handler, also when it is
+too late for an answer, and may be async. Without it, or if it fails, unexpected errors go
+to the framework's own log: `request.log` on Fastify, the `error` event on Koa,
+`console.error` on Express and Hono. A monitoring agent that listens to that event, as
+Sentry does, needs it from your hook too: `onError: (err) => koaApp.emit('error', err)`.
+
+On Fastify and Hono an unknown route does not pass through the error handler: give
+`notFoundHandler()` the same options.
 
 ### Express 4 async routes
 
@@ -335,6 +340,33 @@ To report an upstream failure, wrap it: `new HttpError(502, { cause: err })`. No
 `Object.assign(new Error(), await res.json())`: what the other service wrote, an `expose`
 included, looks like yours then. (The AWS SDK does this with the answers of its endpoint.)
 And let the error classes of your application extend `HttpError`.
+
+### Middleware that answers by itself
+
+A limiter or a validator often sends its own answer, in its own shape, and no error handler
+ever sees it. Most of them can be told to fail instead:
+
+```typescript
+// express-rate-limit. The delay is read from the header that it has written
+rateLimit({ handler: (_req, _res, next) => next(HttpError.tooManyRequests()) });
+
+// passport
+passport.authenticate('jwt', { session: false, failWithError: true });
+
+// koa-ratelimit
+ratelimit({ driver: 'memory', db: new Map(), throw: true });
+
+// @hono/zod-validator, and in the same way the other validators of Hono
+zValidator('json', schema, (result) => {
+  if (result.success) return;
+  throw HttpError.validation(
+    result.error.issues.map(({ path, message }) => ({ field: path.join('.'), message }))
+  );
+});
+```
+
+`defineHandler()` of Hono 5 answers with a bare 400: give it a function that throws the same,
+in place of the schema.
 
 ## Configuration
 

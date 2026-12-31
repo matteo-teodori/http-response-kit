@@ -48,7 +48,7 @@ spec major, except a security fix, which may tighten it in a minor.
   tested on it is the package that a newer Node has built: every conformance vector,
   and a real server for each framework that still supports it.
 - **Frameworks:** the adapters are tested against Express 4 and 5, Fastify 5, Koa 2
-  and 3, Hono 4 and 5.
+  and 3, Hono 4 (from 4.8) and 5.
 - **TypeScript:** 5.0 and later read the published declarations, in every module
   resolution mode. CI compiles an application with 5.0 and with the current version.
   Before 5.4, one that writes declarations of its own has to name the types that it
