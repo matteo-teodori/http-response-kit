@@ -252,6 +252,8 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
             'Content-Digest': 'sha-256=:x:', 'Repr-Digest': 'sha-256=:x:', Digest: 'sha-256=x', 'Content-MD5': 'x',
             ETag: '"v1"', 'Last-Modified': 'Wed, 01 Jan 2025 00:00:00 GMT', Expires: 'Fri, 01 Jan 2100 00:00:00 GMT', 'Cache-Control': 'private, max-age=3600',
             'CDN-Cache-Control': 'max-age=3600', 'Cloudflare-CDN-Cache-Control': 'max-age=3600', 'Netlify-CDN-Cache-Control': 'max-age=3600', 'Vercel-CDN-Cache-Control': 'max-age=3600', 'Surrogate-Control': 'max-age=3600',
+            'Akamai-Cache-Control': 'max-age=3600', 'Edge-Control': '!no-store, max-age=1d', 'X-LiteSpeed-Cache-Control': 'public,max-age=3600', 'X-Accel-Expires': '3600',
+            'X-Accel-Redirect': '/protected/report.csv', 'X-Sendfile': '/srv/report.csv', 'X-LiteSpeed-Location': '/protected/report.csv',
         };
         const kept = { 'Content-Language': 'it', 'X-Keep': 'yes' };
         const after = async (headers: Record<string, string>) => {
@@ -323,11 +325,17 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
 });
 
 it.each([
-    ['no-store', true], ['no-cache', true], ['private', true], ['max-age=0, must-revalidate', true], ['public, max-age=0', true],
-    ['private, max-age=3600', false], ['public', false], ['max-age=0, s-maxage="60"', false], ['max-age=0, stale-if-error=60', false],
-])('an error keeps `Cache-Control: %s`: %s', async (policy, isKept) => {
-    const send = await frameworks['express 5']!({ fail: (setHeader) => { setHeader('Cache-Control', policy); throw HttpError.notFound(); } });
-    expect((await send('/fail')).headers.get('cache-control')).toBe(isKept ? policy : null);
+    ['Cache-Control', 'no-store', true], ['Cache-Control', 'no-cache', true], ['Cache-Control', 'private', true],
+    ['Cache-Control', 'max-age=0, must-revalidate', true], ['Cache-Control', 'public, max-age=0', true],
+    ['Cache-Control', 'private, max-age=3600', false], ['Cache-Control', 'public', false],
+    ['Cache-Control', 'max-age=0, s-maxage="60"', false], ['Cache-Control', 'max-age=0, stale-if-error=60', false],
+    // Set on every answer they are for the errors as well, whoever obeys them.
+    ['Surrogate-Control', 'no-store', true], ['CDN-Cache-Control', 'no-store', true], ['Edge-Control', 'no-store', true], ['X-Accel-Expires', '0', true],
+    ['Expires', '0', true], ['Expires', 'Thu, 01 Jan 1970 00:00:00 GMT', true],
+    ['Edge-Control', '!no-store', false], ['X-Accel-Expires', '@1893456000', false], ['X-Accel-Expires', '10', false],
+])('an error keeps `%s: %s`: %s', async (name, policy, isKept) => {
+    const send = await frameworks['express 5']!({ fail: (setHeader) => { setHeader(name, policy); throw HttpError.notFound(); } });
+    expect((await send('/fail')).headers.get(name)).toBe(isKept ? policy : null);
 });
 
 describe.each([['express 4', express4], ['express 5', express]])('%s: asyncHandler()', (_name, create) => {

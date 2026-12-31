@@ -21,6 +21,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 - **`asyncHandler()` no longer lets a request through** when the handler rejects without a reason (`Promise.reject()`). Express read that as "carry on" and ran the protected route.
 - **A failing hook no longer ends the process or replaces the answer.** An `onError` that throws or rejects did. It is reported to `onHookError`, which may be async too, or without one to `console.error`.
 - **On Fastify the text of a failing hook no longer reaches the client.** An `onSend` or `preSerialization` hook that always fails, such as that of a session whose store is down, failed on our answer too. Fastify then sent its message, with the address of the store.
+- **Behind nginx or lighttpd a refused request no longer delivers the file.** They send the file that `X-Accel-Redirect` or `X-Sendfile` names whatever the status is, so a handler that named it and then refused gave it away. An error no longer carries these headers.
 - **A header of an error no longer ends the process in HTTP/2.** The `Upgrade` that a 426 needs did, at each request: HTTP/2 has no such header. It is now dropped, and reported to `onHookError`.
 - **The validation issues of a hidden error are hidden too**, like its message and metadata. Hidden means `expose: false`, the default of every 5xx.
 - **A hidden error stays hidden after `ctx.throw(400, err)`**, which is `createError(400, err)` of http-errors. That declares public whatever it is given with a 4xx, so the original text was sent. A 5xx made public with `expose: true` is now hidden there as well, as it always was after `ctx.throw(err)`: `throw` it as it is.
@@ -68,7 +69,8 @@ The text of an error that declares itself a 4xx, or public with `expose: true`, 
 ### Headers that change
 
 - `WWW-Authenticate`, `Allow`, `Content-Range` and the others that RFC 9110 ties to an error leave with the errors that now keep their status.
-- The headers of the answer that was not given are removed: `Content-Encoding`, `Transfer-Encoding`, `Trailer`, `Content-Disposition`, `Content-Range` (not that of a 416, `bytes */1234`), `ETag`, `Last-Modified`, `Expires`, the digests of the body, the `*-Cache-Control` of CDNs, and `Cache-Control` unless it only forbids caching.
+- The headers of the answer that was not given are removed: `Content-Encoding`, `Transfer-Encoding`, `Trailer`, `Content-Disposition`, `Content-Range` (not that of a 416, `bytes */1234`), `ETag`, `Last-Modified`, the digests of the body, `X-Accel-Redirect`, `X-Sendfile` and `X-LiteSpeed-Location`.
+- So is what says for how long that answer may be kept, unless it only forbids that: `Cache-Control`, `Expires`, the `*-Cache-Control` of CDNs and of LiteSpeed, `Surrogate-Control`, `Edge-Control` and `X-Accel-Expires`.
 - On Koa 2 the problem format has its media type, `application/problem+json`. On Fastify it no longer has a `charset`, which JSON does not define.
 
 ### Logs that change

@@ -466,7 +466,7 @@ translated text has a character such as `’` or `€`, is dropped and reported 
 HTTP/2, which does not have them. (CR, LF and NUL are refused when the error is created.)
 
 The headers that described the answer your handler did not finish, such as
-`Content-Encoding`, `ETag` or a public `Cache-Control`, are removed.
+`Content-Encoding`, `ETag`, `X-Accel-Redirect` or a public `Cache-Control`, are removed.
 
 RFC 9110 requires a header with some statuses, and only you know its value: give
 `WWW-Authenticate` with 401, `Allow` with 405, `Proxy-Authenticate` with 407, `Upgrade` and

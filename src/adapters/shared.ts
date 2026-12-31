@@ -139,30 +139,38 @@ function delayOf(error: HttpError, exchange: Exchange): number | Date | undefine
 const ABANDONED_HEADERS = [
     'content-encoding', 'content-length', 'transfer-encoding', 'trailer', 'content-disposition', 'etag', 'last-modified',
     'content-digest', 'repr-digest', 'digest', 'content-md5',
-    'expires', 'cdn-cache-control', 'cloudflare-cdn-cache-control', 'netlify-cdn-cache-control', 'vercel-cdn-cache-control', 'surrogate-control',
+    // To the server in front. nginx and lighttpd obey whatever the status is: a 403 would deliver the file.
+    'x-accel-redirect', 'x-sendfile', 'x-litespeed-location',
 ];
+
+/** For how long that answer may be kept, by a browser, a CDN or the server in front */
+const CACHE_POLICIES = [
+    'cache-control', 'cdn-cache-control', 'cloudflare-cdn-cache-control', 'netlify-cdn-cache-control', 'vercel-cdn-cache-control',
+    'akamai-cache-control', 'edge-control', 'surrogate-control', 'x-litespeed-cache-control', 'x-accel-expires',
+];
+
+/** Whether a cache policy only forbids. `private, max-age=3600` does not, nor does Akamai's `!no-store`. */
+const isForbidding = (policy: string): boolean =>
+    /(?<!!)no-(store|cache)|^0$/i.test(policy) || (/private|max-?age/i.test(policy) && !/=[\s"0]*[1-9]/.test(policy));
 
 /**
  * Removes them. On an error they make the message or its body unreadable, save it as `report.csv`,
  * or let a cache keep it for as long as the real answer. `Content-Language` stays: what sets it
- * is an i18n middleware, for the errors as well.
+ * is an i18n middleware, for the errors as well. So does a policy that forbids.
  */
 function dropAbandonedHeaders(exchange: Exchange): void {
-    const read = (name: string): string => String(exchange.getHeader(name) ?? '');
-    // Only those that are there. Node remembers that `Transfer-Encoding` was removed, and then a body whose
-    // length a middleware takes away, to compress it, can only end with the connection.
-    ABANDONED_HEADERS.filter((name) => read(name) !== '').forEach((name) => exchange.removeHeader(name));
-    // `bytes */1234` is what a 416 has to say.
-    if (!read('content-range').includes('*/')) {
-        exchange.removeHeader('content-range');
-    }
-    // Only a policy that forbids can stay: with `private, max-age=3600` the browser keeps the error.
-    const policy = read('cache-control');
-    const isForbidding =
-        /no-store|no-cache/i.test(policy) || (/private|max-?age/i.test(policy) && !/=[\s"0]*[1-9]/.test(policy));
-    if (!isForbidding) {
-        exchange.removeHeader('cache-control');
-    }
+    const drop = (names: readonly string[], isForErrorsToo: (value: string) => boolean = () => false): void => {
+        for (const name of names) {
+            const value = String(exchange.getHeader(name) ?? '');
+            // Only what is there. Node remembers that `Transfer-Encoding` was removed, and then a body whose
+            // length a middleware takes away, to compress it, can only end with the connection.
+            if (value !== '' && !isForErrorsToo(value)) exchange.removeHeader(name);
+        }
+    };
+    drop(ABANDONED_HEADERS);
+    drop(['content-range'], (range) => range.includes('*/')); // `bytes */1234` is what a 416 has to say
+    drop(['expires'], (date) => !(Date.parse(date) > Date.now())); // `0`, or a day in the past, forbids
+    drop(CACHE_POLICIES, isForbidding);
 }
 
 /** Whether node:http and Fetch accept the header: a token and a field value (RFC 9110 §5). */
