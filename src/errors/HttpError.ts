@@ -194,8 +194,14 @@ function problemTypeUri(type: string, base: string | undefined): string {
  * ```
  */
 export class HttpError extends Error {
-    /** Bundlers rename the class to `_HttpError`, and loggers print the name of the constructor. @internal */
-    static readonly name: string = 'HttpError';
+    /**
+     * Bundlers rename the class to `_HttpError`, and loggers print the name of the constructor. A getter, because
+     * a compiler can make an assignment of a field, and the name of a class is read-only.
+     * @internal
+     */
+    static get name(): string {
+        return 'HttpError';
+    }
 
     /**
      * Brand marking this object as an `HttpError` across realms and duplicate

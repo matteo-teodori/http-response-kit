@@ -5,8 +5,10 @@
  */
 import test from 'node:test';
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import * as esm from 'http-response-kit';
+import ts from 'typescript5';
 
 const cjs = createRequire(import.meta.url)('http-response-kit');
 
@@ -33,4 +35,18 @@ test('within one format every entry has the same class', async () => {
 
 test('the class keeps its name, which loggers print as the type of the error', () => {
     for (const { HttpError } of [esm, cjs]) assert.strictEqual(HttpError.notFound().constructor.name, 'HttpError');
+});
+
+test('it loads in an application that compiles its packages with the older meaning of class fields', () => {
+    // `transpilePackages` of Next.js, for one: there a field is an assignment, and the name of a class is read-only.
+    const require = createRequire(import.meta.url);
+    const source = readFileSync(new URL('../../dist/shared.js', import.meta.url), 'utf8');
+    const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS } });
+    assert.match(source, /^\s+statusCode;$/m);
+    assert.doesNotMatch(outputText, /^\s+statusCode;$/m); // or it was not compiled, and this proves nothing
+    const shared = {};
+    new Function('exports', 'require', outputText)(shared, require);
+    const { HttpError } = shared;
+    assert.strictEqual(HttpError.notFound('No such order').constructor.name, 'HttpError');
+    assert.deepStrictEqual([new HttpError(404).statusCode, new HttpError(502).statusCode], [404, undefined]);
 });
