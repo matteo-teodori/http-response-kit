@@ -3,30 +3,23 @@ description: Something is not working as expected
 labels: [bug]
 body:
   - type: input
-    id: version
+    id: versions
     attributes:
-      label: Library version
-      placeholder: "2.0.0"
-    validations:
-      required: true
-  - type: input
-    id: node
-    attributes:
-      label: Node.js version
-      placeholder: "22.x"
+      label: Versions
+      placeholder: http-response-kit 2.2.0, Node 26.15, Express 5.3
     validations:
       required: true
   - type: textarea
     id: repro
     attributes:
       label: Minimal reproduction
-      description: The smallest snippet that reproduces the issue.
+      description: The smallest snippet that shows the problem.
       render: typescript
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: Expected vs actual behavior
+      label: What happens, and what should happen
     validations:
       required: true

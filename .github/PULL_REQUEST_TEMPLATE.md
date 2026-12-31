@@ -1,10 +1,1 @@
-## Description
-
-<!-- What does this PR change and why? -->
-
-## Checklist
-
-- [ ] Tests added/updated (`npm test` passes)
-- [ ] `npm run typecheck` and `npm run lint` pass
-- [ ] CHANGELOG.md updated (for user-facing changes)
-- [ ] No breaking change, or clearly documented as such
+<!-- What does it change, and why? Behaviour that users can notice needs a test and a line in CHANGELOG.md. -->

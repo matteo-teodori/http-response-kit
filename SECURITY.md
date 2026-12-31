@@ -2,10 +2,7 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 2.x     | :white_check_mark: |
-| 1.x     | :x:                |
+Fixes are released in the newest 2.x. Older versions do not get them.
 
 ## Reporting a Vulnerability
 
