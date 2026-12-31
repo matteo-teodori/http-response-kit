@@ -10,10 +10,10 @@ export default defineConfig({
             reporter: ['text', 'lcov'],
             // Blocking thresholds: a coverage drop fails CI.
             thresholds: {
-                lines: 90,
-                functions: 90,
-                statements: 90,
-                branches: 88,
+                lines: 97,
+                functions: 97,
+                statements: 97,
+                branches: 95,
             },
         },
     },
