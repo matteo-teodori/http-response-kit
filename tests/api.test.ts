@@ -33,7 +33,7 @@ describe('createApi bound adapters', () => {
         const api = createApi({ includeTimestamp: false });
         const next = vi.fn();
         api.express.notFoundHandler('nope')({ method: 'GET', url: '/x' }, {} as never, next);
-        expect(HttpError.isHttpError(next.mock.calls[0]![0])).toBe(true);
+        expect(next).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 404, message: 'nope' }));
 
         const asyncNext = vi.fn();
         api.express.asyncHandler(async () => { throw HttpError.badRequest('boom'); })(

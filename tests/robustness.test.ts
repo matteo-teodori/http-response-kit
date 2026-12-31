@@ -336,11 +336,13 @@ describe('User hooks that return the wrong thing are contained too', () => {
         expect(plain.error(err(null)).metadata).toBeUndefined();
     });
 
-    it('null from messageResolver means "no translation", a numeric id is an id', () => {
-        const { error, onHookError } = run('messageResolver', null);
-        expect(error.error.message).toBe('Taken');
-        expect(onHookError).not.toHaveBeenCalled();
-        expect(run('requestIdProvider', 42).ok.request_id).toBe('42');
+    it.each([null, undefined])('%s means "no translation" and "no id", and is nothing to report', (nothing) => {
+        for (const hook of ['messageResolver', 'requestIdProvider'] as const) {
+            const { error, onHookError } = run(hook, nothing);
+            expect(error).toEqual(plain.error(conflict()));
+            expect(onHookError).not.toHaveBeenCalled();
+        }
+        expect(run('requestIdProvider', 42).ok.request_id).toBe('42'); // a numeric id is an id
     });
 
     it('a transformer may still unwrap the envelope, whatever is inside', () => {
@@ -351,10 +353,10 @@ describe('User hooks that return the wrong thing are contained too', () => {
     it('a hook that rejects never becomes an unhandled rejection', async () => {
         const unhandled = vi.fn();
         process.on('unhandledRejection', unhandled);
-        for (const hook of ['messageResolver', 'metadataSanitizer', 'responseTransformer', 'requestIdProvider'] as const) {
-            run(hook, Promise.reject(new Error('down')));
-        }
+        const hooks = ['messageResolver', 'metadataSanitizer', 'responseTransformer', 'requestIdProvider'] as const;
+        const reports = hooks.map((hook) => run(hook, Promise.reject(new Error('down'))).onHookError);
         await new Promise((resolve) => setImmediate(resolve));
+        for (const [i, hook] of hooks.entries()) expect(reports[i]).toHaveBeenCalledWith(hook, new Error('down')); // the reason too
         process.off('unhandledRejection', unhandled);
         expect(unhandled).not.toHaveBeenCalled();
     });

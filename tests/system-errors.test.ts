@@ -168,6 +168,8 @@ describe('System/socket error mapping', () => {
     it('a TimeoutError that is not a DOMException is ours: a busy local pool is not a gateway', () => {
         const busy = Object.assign(new Error('no connection available'), { name: 'TimeoutError' });
         expect(HttpError.fromError(busy)).toMatchObject({ code: 500, errorCode: undefined });
+        // Nor is every 23, a number that databases use too.
+        expect(HttpError.fromError(Object.assign(new Error('duplicate'), { code: 23 }))).toMatchObject({ code: 500 });
     });
 
     it('returns undefined for non-system errors', () => {

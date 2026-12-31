@@ -40,7 +40,9 @@ describe('createResponseKit (isolated instances)', () => {
         const kit = createResponseKit({ includeTimestamp: false, isDevelopment: false, casing: 'camel', customMessages: { 404: 'a' } });
         kit.configure({ isDevelopment: undefined, casing: undefined, customMessages: { 500: 'b' } });
         expect(kit.getConfig()).toMatchObject({ isDevelopment: false, casing: 'camel', customMessages: { 404: 'a', 500: 'b' } });
-        expect(createResponseKit({ casing: undefined }).getConfig().casing).toBe('snake');
+        expect(createResponseKit({ casing: undefined }).getConfig()).toEqual({
+            includeTimestamp: true, format: 'standard', casing: 'snake', exposeServerErrors: false, customMessages: {},
+        });
         kit.configure({ customMessages: { 404: 'later' } });
         expect(kit.getConfig().customMessages).toEqual({ 404: 'later', 500: 'b' });
     });
@@ -220,8 +222,8 @@ describe('development mode, when it is not configured', () => {
         expect(stack()).toBeUndefined();
     });
 
-    it('is off where there is no `process`', () => {
-        vi.stubGlobal('process', undefined);
+    it.each([undefined, {}])('is off where `process` is %o', (process) => {
+        vi.stubGlobal('process', process);
         expect(stack()).toBeUndefined();
     });
 

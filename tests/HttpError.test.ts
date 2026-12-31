@@ -137,7 +137,7 @@ describe('HttpError', () => {
         });
 
         it('should have the status under the names that frameworks and error trackers read', () => {
-            expect(new HttpError(404)).toMatchObject({ code: 404, status: 404, statusCode: 404 });
+            expect(new HttpError(404)).toMatchObject({ code: 404, status: 404, statusCode: 404, cause: undefined });
         });
 
         it('should recognize the errors of every version of the package, by symbols that can never be renamed', () => {
@@ -233,8 +233,9 @@ describe('HttpError', () => {
         });
 
         it('a refused connection to localhost: an AggregateError without a message', () => {
-            const refused = new AggregateError([new Error('connect ECONNREFUSED ::1:5432')], '');
-            expect(HttpError.fromError(refused).message).toBe('Error: connect ECONNREFUSED ::1:5432');
+            const refused = [new Error('connect ECONNREFUSED ::1:5432'), new Error('connect ECONNREFUSED 127.0.0.1:5432')];
+            expect(HttpError.fromError(new AggregateError(refused, '')).message).toBe('Error: connect ECONNREFUSED ::1:5432; Error: connect ECONNREFUSED 127.0.0.1:5432');
+            expect(HttpError.fromError(new AggregateError(refused, 'All promises were rejected')).message).toBe('All promises were rejected');
             const itself = new AggregateError([], '');
             itself.errors.push(itself);
             expect(HttpError.fromError(itself).code).toBe(500);
