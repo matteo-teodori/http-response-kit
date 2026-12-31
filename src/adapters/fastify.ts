@@ -54,6 +54,8 @@ export interface FastifyLikeReply {
         writeHead?(status: number, headers: Record<string, any> | undefined): unknown;
         write?(chunk: any): unknown;
         end?(body: string): unknown;
+        writableEnded?: boolean;
+        destroy?(error?: Error): unknown;
     };
 }
 
@@ -146,7 +148,12 @@ function replaceAnswer(raw: NonNullable<FastifyLikeReply['raw']>, write: () => v
     const nothing = { writeHead: () => raw, write: () => true, end: () => raw };
     const end = () => {
         Object.assign(raw, original);
-        write();
+        try {
+            write();
+        } catch (err) {
+            // Nobody catches it here, and it would end the process: cut what cannot be written, as Fastify does.
+            raw.destroy?.(err as Error);
+        }
         // Nor may an answer that fails after it cut it: Fastify destroys the response then.
         return Object.assign(raw, nothing, { destroy: () => raw });
     };
@@ -156,16 +163,22 @@ function replaceAnswer(raw: NonNullable<FastifyLikeReply['raw']>, write: () => v
 /** Sends the error, whoever found it */
 function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeReply, options: AdapterOptions): void {
     const { raw, send } = reply;
+    const isHttp2 = request.raw?.httpVersionMajor === 2;
+    // As Node says it. @fastify/express gives the response a `headersSent` of its own, which tells whether Express has
+    // answered: it is false when Fastify has, and already true while the hooks of `res.json()` run.
+    const hasBegun: unknown = Reflect.get(Object(Object.getPrototypeOf(Object(raw))), 'headersSent', raw);
+    if (hasBegun === false) Reflect.deleteProperty(Object(raw), 'headersSent');
     const payload = buildErrorPayload(error, {
         requestId:
             extractRequestId(request.headers, options.requestIdHeader) ??
             (request.id !== undefined ? String(request.id) : undefined),
         // `aborted` alone is not enough: a request whose body has been read is complete, and stays so.
         aborted: request.raw?.aborted || request.raw?.socket?.destroyed,
-        isHttp2: request.raw?.httpVersionMajor === 2,
+        isHttp2,
         status: (foreign) => statusOf(reply, foreign),
         getHeader: (name) => reply.getHeader?.(name),
         removeHeader: (name) => {
+            if (hasBegun === true) return;
             reply.removeHeader?.(name);
             // For a stream that fails before its first byte Fastify has already moved them there, and
             // before 5.12 it does not remove them from there.
@@ -181,6 +194,13 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         // With the request, as Fastify does: where only errors are logged, nothing else names the route.
         log: (err) => request.log?.error({ req: request, err }, err.message),
     }, options);
+
+    // An error added to what has left would make a corrupt body that looks complete: cut it, unless it has ended. (In
+    // HTTP/2 that takes an error.) Not for a second answer, whose headers Fastify could not write: the first one is fine.
+    if (raw && hasBegun === true && !raw.writableEnded && !/HEADERS_SENT$/.test(String(Object(error).code))) {
+        raw.destroy?.(isHttp2 ? new Error('The answer was cut') : undefined);
+        return;
+    }
 
     reply.status(payload.status);
     reply.header('content-type', payload.contentType);
