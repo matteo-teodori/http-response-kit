@@ -74,6 +74,8 @@ describe.each(Object.entries(frameworks))('%s: which statuses reach the client',
         }
         // It has computed the delay of our own refusals, and a 404 is not to be tried again.
         expect(await answer(() => HttpError.tooManyRequests())).toEqual([429, '30', 30]);
+        expect(await answer(() => HttpError.forbidden('Banned'))).toEqual([403, '30', 30]);
+        expect(await answer(() => HttpError.serviceUnavailable())).toEqual([503, '30', 30]);
         expect(await answer(() => HttpError.notFound())).toEqual([404, '29.5', undefined]);
     });
 
@@ -113,6 +115,8 @@ describe.each(Object.entries(frameworks))('%s: the log of the framework', (name,
             const log = await logged({ options: {}, fail: boom });
             expect(log.match(/orders table is gone/g)).toHaveLength(1);
             expect(log).toContain('caused by Error: disk failure');
+            const wrapped = () => { throw new HttpError(502, { message: 'billing failed', cause: new Error('refused') }); };
+            expect(await logged({ options: {}, fail: wrapped })).toMatch(/billing failed[^]*caused by Error: refused/);
         });
     }
 
@@ -195,6 +199,14 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
         }
     });
 
+    it('reads the id from the header that `requestIdHeader` names', async () => {
+        const options = { onError: vi.fn(), requestIdHeader: 'X-Correlation-Id' };
+        const send = await start({ options, fail: () => { throw HttpError.notFound(); } });
+        const res = await send('/fail', { headers: { 'x-correlation-id': 'c-1', 'x-request-id': 'r-1' } });
+        expect(res.json.request_id).toBe('c-1');
+        expect(options.onError).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'c-1');
+    });
+
     it('keeps the status when a header cannot be sent: that header is dropped and reported', async () => {
         const onHookError = vi.fn();
         const headers = { 'WWW-Authenticate': 'Bearer', 'X-Reason': 'L’utente non esiste', 'X Y': 'v' };
@@ -266,7 +278,7 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
 });
 
 it.each([
-    ['no-store', true], ['private', true], ['max-age=0, must-revalidate', true], ['public, max-age=0', true],
+    ['no-store', true], ['no-cache', true], ['private', true], ['max-age=0, must-revalidate', true], ['public, max-age=0', true],
     ['private, max-age=3600', false], ['public', false], ['max-age=0, s-maxage=60', false], ['max-age=0, stale-if-error=60', false],
 ])('an error keeps `Cache-Control: %s`: %s', async (policy, isKept) => {
     const send = await frameworks['express 5']!({ fail: (setHeader) => { setHeader('Cache-Control', policy); throw HttpError.notFound(); } });
@@ -466,7 +478,7 @@ describe('our own response is a proof too', () => {
     });
 
     it('fastify 5: but not the status that Fastify itself copies there for a diagnostics subscriber, such as Sentry', async () => {
-        const subscriber = () => undefined;
+        const subscriber = vi.fn();
         diagnostics.subscribe('tracing:fastify.request.handler:error', subscriber);
         onTestFinished(() => { diagnostics.unsubscribe('tracing:fastify.request.handler:error', subscriber); });
         const app = Fastify();
@@ -486,6 +498,7 @@ describe('our own response is a proof too', () => {
             });
         }
         for (const [url, [, status]] of Object.entries(fails)) expect((await app.inject(url)).statusCode, url).toBe(status);
+        expect(subscriber).toHaveBeenCalledTimes(6); // or Fastify has renamed the channel, and nothing was tested here
     });
 });
 
