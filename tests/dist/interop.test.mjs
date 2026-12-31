@@ -1,33 +1,36 @@
 /**
- * Regression test for H5 (dual package hazard): an ESM-created HttpError and a
- * CJS-required HttpError are different class identities, so `instanceof` fails
- * across the boundary. The `Symbol.for` brand must make them recognize each
- * other regardless of realm.
+ * The ESM and the CommonJS build are two copies of the library, and an application can load both:
+ * one through its own `import`, the other through a dependency that calls `require()`. Their
+ * classes are not the same, so `instanceof` fails from one to the other. The brand must not.
  */
 import test from 'node:test';
 import assert from 'node:assert';
 import { createRequire } from 'node:module';
-import { HttpError as EsmHttpError } from '../../dist/index.mjs';
+import * as esm from 'http-response-kit';
 
-const require = createRequire(import.meta.url);
-const cjs = require('../../dist/index.js');
+const cjs = createRequire(import.meta.url)('http-response-kit');
 
-test('ESM error is recognized by the CJS copy of the class (H5)', () => {
-    const esmErr = EsmHttpError.notFound('x');
-    assert.strictEqual(cjs.HttpError.isHttpError(esmErr), true);
-});
+for (const [direction, from, to] of [['an ESM error in CommonJS', esm, cjs], ['a CommonJS error in ESM', cjs, esm]]) {
+    test(direction, () => {
+        const error = from.HttpError.notFound('No such order');
+        assert.ok(!(error instanceof to.HttpError)); // or there is only one copy, and this proves nothing
+        assert.strictEqual(to.HttpError.isHttpError(error), true);
+        assert.strictEqual(to.HttpError.fromError(error), error);
+        assert.strictEqual(to.createResponseKit().error(error).error.message, 'No such order');
+    });
+}
 
-test('CJS error is recognized by the ESM copy of the class (H5)', () => {
-    const cjsErr = cjs.HttpError.notFound('y');
-    assert.strictEqual(EsmHttpError.isHttpError(cjsErr), true);
-});
-
-test('fromError passes a foreign-realm HttpError through unchanged', () => {
-    const esmErr = EsmHttpError.notFound('z');
-    assert.strictEqual(cjs.HttpError.fromError(esmErr), esmErr);
+test('within one format every entry has the same class', async () => {
+    const require = createRequire(import.meta.url);
+    const seen = [];
+    const answer = { setHeader() {}, status() { return this; }, json() { return this; } };
+    for (const { errorHandler } of [await import('http-response-kit/express'), require('http-response-kit/express')]) {
+        errorHandler({ onError: (error) => { seen.push(error); } })(new Error('boom'), {}, answer, () => {});
+    }
+    assert.ok(seen[0] instanceof esm.HttpError);
+    assert.ok(seen[1] instanceof cjs.HttpError);
 });
 
 test('the class keeps its name, which loggers print as the type of the error', () => {
-    assert.strictEqual(EsmHttpError.notFound().constructor.name, 'HttpError');
-    assert.strictEqual(cjs.HttpError.notFound().constructor.name, 'HttpError');
+    for (const { HttpError } of [esm, cjs]) assert.strictEqual(HttpError.notFound().constructor.name, 'HttpError');
 });
