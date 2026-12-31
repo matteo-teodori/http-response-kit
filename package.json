@@ -116,7 +116,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:dist": "node --test tests/dist/*.test.*",
-    "ci": "npm run typecheck && npm run lint && npm run test:coverage && npm run build && npm run test:dist",
+    "test:dist:suite": "vitest run --config vitest.dist.config.mts",
+    "ci": "npm run typecheck && npm run lint && npm run test:coverage && npm run build && npm run test:dist && npm run test:dist:suite",
     "prepublishOnly": "npm run ci"
   },
   "keywords": [
