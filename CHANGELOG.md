@@ -7,204 +7,125 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.2.0] - Unreleased
 
-The adapters now run against the real frameworks, and what that showed is fixed. No
-export is removed or renamed and no member changes its meaning, but **existing answers
-change status, headers and members**. They are all listed here.
+**Update now if one of the points under Security is yours.**
+
+Everybody will notice two other things. A request that your framework refuses (malformed JSON, body too large, no token, too many requests) keeps its own status, where it was answered with a generic 500. And an unexpected error is in your log even without `onError`, where it vanished.
+
+No export is removed or renamed. What else changes in answers, logs and types was wrong before, and all of it is listed here: look for what you use.
+
+### Security
+
+- **A `responseTransformer` no longer cancels `toJSON()`.** In 2.1.0 any transformer, even `(r) => r`, made plain objects of class instances: the fields that an ORM entity hides, such as a password hash, were sent to clients, and Decimals and Buffers changed shape. The hook gets your own instances again, as in 2.0.0: do not edit them in place.
+- **No stack traces from production bundles.** esbuild and Rolldown, on their default platform, replace `process.env.NODE_ENV` with `"development"`, and that turned development mode on. It is now read at run time. If you wrote `isDevelopment: process.env.NODE_ENV === 'development'`, as our documentation said, delete that line: it brings the leak back.
+- **`asyncHandler()` no longer lets a request through** when the handler rejects without a reason (`Promise.reject()`). Express read that as "carry on" and ran the protected route.
+- **A failing hook no longer ends the process or replaces the answer.** An `onError` that throws or rejects did. It is reported to `onHookError`, which may be async too, or without one to `console.error`.
+- **The validation issues of a hidden error are hidden too**, like its message and metadata. Hidden means `expose: false`, the default of every 5xx.
+- **Each error has its own copy of the `metadata` in its catalog entry.** It was one object for all requests: what one wrote into `err.metadata` was sent to the following ones.
 
 ### Statuses that change
 
 | What happens | 2.1 | 2.2 |
 |---|---|---|
-| An error made by the framework, by its parsers and plugins, by `@fastify/error` or by `http-errors`: malformed or empty body (on Hono in `validator()`, not in `c.req.json()`), body too large, media type, undecodable URL, missing token, rate limit, `ctx.throw()`, `HTTPException` | 500 | its own |
-| Express, Fastify: the handler had set a 4xx or 5xx on the response, then failed | 500 | the one it had set, with the generic text |
-| `AbortSignal.timeout()`, a TLS handshake or an agent's connection that takes too long | 500 | 504 |
-| An invalid certificate, a failed TLS handshake, a proxy that fails, a host that is down, an answer that is not HTTP, too long or cut, an HTTP/2 reset, any of these or a refused connection inside `Promise.any()` | 500 | 502 |
-| No local port left (`EADDRNOTAVAIL`) | 500 | 503 |
-| The client hangs up while its body is read or its upstream call is waiting | 502 or 500 | 400 |
-| A header of the error that Node cannot send; `metadata` or validation issues that JSON cannot carry, with a BigInt or a cycle | 500, or the framework's own page | the status of the error |
-| A 429 or 503 with a fractional `retryAfter` | 500 (the constructor threw) | 429 or 503 |
-| Fastify: a request refused by a schema with `$async` or by a validator wired by hand (Zod, Valibot, Joi, Yup, Superstruct) | 500 | 422 |
+| The framework, a parser, a plugin, `@fastify/error` or `http-errors` refuses the request: malformed or empty body (on Hono in `validator()`, not in `c.req.json()`), body too large, media type, undecodable URL, missing token, rate limit, `ctx.throw()`, `HTTPException` | 500 | its own |
+| Express, Fastify: the handler sets a 4xx or 5xx on the response, then fails | 500 | the one it set, with the generic text |
+| An upstream takes too long: `AbortSignal.timeout()`, a TLS handshake, an agent's connection | 500 | 504 |
+| An upstream fails: its certificate, a TLS handshake, a proxy, a host that is down, an answer that is not HTTP, too long or cut, an HTTP/2 reset, any of these or a refused connection inside `Promise.any()` | 500 | 502 |
+| No local port is left (`EADDRNOTAVAIL`) | 500 | 503 |
+| The client hangs up while you read its body or wait for an upstream | 502 or 500 | 400 |
+| The error has a header that Node cannot send, or `metadata` or validation issues that JSON cannot carry: a BigInt, a cycle | 500, or the framework's own page | its own |
+| `retryAfter` is a fraction, as when a limiter divides milliseconds | 500 | its own, and the delay is rounded up |
+| Fastify: a schema with `$async`, or a validator wired by hand (Zod, Valibot, Joi, Yup, Superstruct), refuses the request | 500 | 422 |
 | Koa: a bare 404 or 405, with the new not-found handler | plain text | the same, in the contract |
 
-The text of an error that declares itself a 4xx, or that the framework made, is sent too:
-`createError(404, 'No row in users')` was a generic 500. A `status` that proves nothing is
-still answered with a 500, because it can be the answer that an upstream gave to you: see
-"Which statuses reach the client" in the README.
+The text of an error that declares itself a 4xx, or that the framework made, is sent as well: `createError(404, 'No row in users')` was a generic 500. An error that has only a `status` is still a 500, because it can be the answer that an upstream gave to you: see [which statuses reach the client](https://github.com/matteo-teodori/http-response-kit#which-statuses-reach-the-client).
 
-### Members that change
-- **`error.code`** (`code` in Problem Details) names the cause of the new 502, 503 and 504:
-  `CERT_HAS_EXPIRED`, `ETIMEDOUT` for `AbortSignal.timeout()`. `hideSystemErrorCodes` keeps it out.
-- **Validation issues** are at most 1,000, the last of which has the code
-  `issues_truncated` and says how many were left out (`maxValidationErrors`).
-- **Fastify validation**: `field` names the property that is missing or should not be there
-  (it was `(body)`), decodes `~1`, and says `(querystring)`, `(params)` or `(headers)` when
-  that is the part that failed. With several issues `message` is always `Validation failed`.
-- **`request_id`** of an error is now the one that success responses have: the kit's
-  `requestIdProvider` comes before the header. The Fastify 404 has one too, Hono's
-  `requestId()` is recognized, an empty header is not an id, a numeric id is a string.
-- **`retry_after`** of a 429 or a 503 is the delay found in the error's `Retry-After` header or on
-  the response, where a limiter wrote it, instead of 60. A ban (403) has one too.
-- **Not-found messages** no longer repeat the query string.
-- **`exposeServerErrors: true`** also applies to `kit.problem()`. In both formats it no longer
-  exposes an error with an explicit `expose: false`, nor a system error.
+### Bodies that change
+
+- **`error.code`** (`code` in Problem Details) names the cause of the new 502, 503 and 504, such as `CERT_HAS_EXPIRED` or `ETIMEDOUT`.
+- **Validation issues**: at most 1,000 are sent. The last one then has the code `issues_truncated` and says how many were left out. `maxValidationErrors: Infinity` sends them all.
+- **Validation on Fastify**: `field` names the property that is missing or should not be there (it was `(body)`), decodes `~1`, and says `(querystring)`, `(params)` or `(headers)` when that is the part that failed. With several issues `message` is always `Validation failed`.
+- **`request_id`** is the same in errors as in successes: the kit's `requestIdProvider` comes before the header. The Fastify 404 has one too, Hono's `requestId()` is recognized, an empty header is not an id, a number becomes a string.
+- **`retry_after`** and the `Retry-After` header of a 429 or a 503 carry the delay that the error or your limiter gives, where they said 60. A ban (403) has one too.
+- **`paginated()`** keeps the value of BigInt and of numeric strings, as node-postgres returns `COUNT(*)`, and computes the pages when `totalPages` is `null`. In 2.1.0 they became `total: 0`, `page: 1`, `limit: 1` and `total_pages: 0`.
+- **`paginatedCursor()`** clamps `limit` (≥ 1) and `total` (≥ 0), and an empty `nextCursor` gives `has_next: false`.
+- **`exposeServerErrors: true`** also applies to `kit.problem()`. In both formats it no longer exposes an error with an explicit `expose: false`, nor a system error.
 - **`kit.problem()` in development mode** has `stack` and `causes`, like `kit.error()`.
-- **BigInt** in `metadata` and in validation issues is sent as a decimal string where it made the
-  answer fail. A member that contains a cycle is left out.
-- **`casing: 'camel'`**: `additionalFields` can no longer replace `statusCode`, `requestId` or
-  `retryAfter`.
-- **`paginatedCursor()`** clamps `limit` (≥ 1) and `total` (≥ 0), and an empty `nextCursor`
-  gives `has_next: false`.
-- **A hook that returns something unusable** is ignored, where it put `"message": null` or an
-  empty object in the answer. A thrown plain object shows the generic text on a 4xx, where it
-  showed `[object Object]`.
-- **Fastify and the published schemas**: `metadata`, pagination and extensions are no longer
-  dropped. The adapter's answers no longer pass through the response schema of the route, nor
-  through a custom `setReplySerializer`.
+- **BigInt** in `metadata` and in validation issues is sent as a decimal string. A member that contains a cycle is left out.
+- **Not-found messages** no longer repeat the query string.
+- **`casing: 'camel'`**: `additionalFields` can no longer replace `statusCode`, `requestId` or `retryAfter`.
+- **A hook that returns something unusable** is ignored, where it put `"message": null` or an empty object in the answer.
+- **A thrown plain object** shows the generic text on a 4xx, where it showed `[object Object]`.
+- **Fastify with the published schemas** no longer drops `metadata`, pagination and extensions. The adapter's answers do not pass through the response schema of the route, nor through a custom `setReplySerializer`.
 
 ### Headers that change
-- `WWW-Authenticate`, `Allow`, `Retry-After`, `Content-Range` and the others that RFC 9110 ties
-  to an error leave with the errors that now keep their status.
-- `Retry-After: 60` no longer replaces the value of a limiter, or one given in `headers`.
-- The headers of the answer that was not given are removed: `Content-Encoding`,
-  `Transfer-Encoding`, `Trailer`, `Content-Disposition`, `Content-Range` (not that of a 416,
-  `bytes */1234`), `ETag`, `Last-Modified`, the digests of the body, `Expires`, the
-  `*-Cache-Control` of CDNs, and `Cache-Control` unless it only forbids caching.
-- On Koa 2 the problem format has its media type, `application/problem+json`. On Fastify it no
-  longer has a `charset`, which JSON does not define.
+
+- `WWW-Authenticate`, `Allow`, `Content-Range` and the others that RFC 9110 ties to an error leave with the errors that now keep their status.
+- The headers of the answer that was not given are removed: `Content-Encoding`, `Transfer-Encoding`, `Trailer`, `Content-Disposition`, `Content-Range` (not that of a 416, `bytes */1234`), `ETag`, `Last-Modified`, `Expires`, the digests of the body, the `*-Cache-Control` of CDNs, and `Cache-Control` unless it only forbids caching.
+- On Koa 2 the problem format has its media type, `application/problem+json`. On Fastify it no longer has a `charset`, which JSON does not define.
 
 ### Logs that change
-- **Without `onError`, unexpected errors are logged** through the framework's own channel. Until
-  now they vanished. The same happens when the hook fails.
-- A wrapped error has the stack of the line that failed. pino and `console.error` print it twice,
-  because it is also in the cause.
+
+- **Without `onError`, or when it fails, an unexpected error goes to the framework's own log**: `request.log` on Fastify, the `error` event on Koa, `console.error` on Express and Hono.
+- A wrapped error has the stack of the line that failed. pino and `console.error` print it twice, because it is also in the cause.
 - The class is called `HttpError` in log entries, no longer `_HttpError`.
-- Without `onHookError`, a header that was dropped is reported to `console.error`.
+- A header that Node cannot send is reported to `onHookError`, or without one to `console.error`.
 
 ### Types and calls that change
-- `cause` in `HttpErrorOptions` is `unknown`: code that reads `options.cause.message` must narrow
-  it first.
-- The entries of `HttpErrorDefinitions` and of the other tables are frozen. Assigning to one does
-  not compile, and throws a `TypeError`: use `retryAfter: null` to send no hint.
-- `HttpError` has new members (`status`, `statusCode`, `problemType`, `extensions`,
-  `maxValidationErrors`): a subclass that uses one of these names for something else, or for a
-  getter, no longer compiles. A `get statusCode() { return this.code; }` can be deleted.
-- `success()` throws a `RangeError` for a status that is not an integer between 100 and 599.
-- `createErrorCatalog()` throws a `RangeError` for an impossible status, instead of the factory
-  inside a request.
-- `mapSystemError()` gives `undefined` for an `HttpError`.
-- `configure()` ignores members that are `undefined`; they used to reset the setting.
-- `metadataSanitizer` gets a copy of what JSON would show, after `toJSON()`, and not your own
-  object: what it deletes stays in the logs.
+
+- `cause` in `HttpErrorOptions` is `unknown`: code that reads `options.cause.message` must narrow it first.
+- The entries of `HttpErrorDefinitions` and of the other tables are frozen. Assigning to one does not compile, and throws a `TypeError`. To send no hint, use `retryAfter: null`.
+- `HttpError` has the new members `status`, `statusCode`, `problemType`, `extensions` and `maxValidationErrors`. A subclass that uses one of these names for something else, or for a getter, does not compile. A `get statusCode() { return this.code; }` can be deleted.
+- An impossible status throws a `RangeError`: in `success()` when it is not an integer between 100 and 599, and in `createErrorCatalog()` instead of inside a request.
+- `mapSystemError()` gives `undefined` for an `HttpError`. `configure()` ignores members that are `undefined`; they used to reset the setting.
+- `metadataSanitizer` gets a copy of what JSON would show, after `toJSON()`, and not your own object: what it deletes stays in the logs.
 
 ### Added
-- **`type` and `extensions` on `HttpError` and on catalog entries** (RFC 9457): a problem type of
-  its own, and data for the client that also reaches it through an adapter. `kit.error()` shows
-  the extensions inside `metadata`. The `metadataSanitizer` runs on them in both formats.
-- **`status` and `statusCode` on `HttpError`**, for the frameworks, `http-errors` and error
-  trackers: on Express, Fastify and Koa a 404 is no longer a 500 where our handler is not in
-  charge, nor an incident anywhere.
+
+- **`type` and `extensions` on `HttpError` and on catalog entries** (RFC 9457): a problem type of its own, and data for the client, that also pass through an adapter. `kit.error()` shows the extensions inside `metadata`. The `metadataSanitizer` runs on them in both formats.
+- **`status` and `statusCode` on `HttpError`**, which frameworks, `http-errors` and error trackers read: where our handler is not in charge, a 404 is no longer a 500, nor an incident.
 - **`koaNotFoundHandler()` and `honoNotFoundHandler()`**, also through `createApi()`.
 - **`retryAfter: null`**: no hint, also in `tooManyRequests()` and `serviceUnavailable()`.
-- **`hideSystemErrorCodes`** keeps `ECONNREFUSED` and the like out of the answers. The default is
-  `false`.
-- **`maxValidationErrors`** on the kit, the adapters, `HttpError` and single calls.
-  `HttpError.validation()` accepts the other error options too.
-- `includeStack` for `kit.problem()`, `toProblemDetails()` and `toProblem()`; `kit.error()` accepts
-  any error; `expose` in the argument of `messageResolver`; `null` cursors; `AdapterOptions` from
-  every adapter.
+- **`hideSystemErrorCodes`** keeps `ECONNREFUSED` and the like out of the answers. The default is `false`.
+- **`maxValidationErrors`** on the kit, the adapters, `HttpError` and single calls. `HttpError.validation()` accepts the other error options too.
+- `includeStack` for `kit.problem()`, `toProblemDetails()` and `toProblem()`; `kit.error()` accepts any error; `expose` in the argument of `messageResolver`; `null` cursors; `AdapterOptions` from every adapter.
 - The agent skill is in the npm package.
 
 ### Fixed
-- The documented code compiles: `app.onError(honoErrorHandler())`, `asyncHandler()` with
-  `req.params` or Express's own types, `Fastify({ frameworkErrors: handler })`, `cause: err` in a
-  catch, a request context described by an interface, `exactOptionalPropertyTypes`, an error or a
-  kit of the CommonJS copy in ESM code, the subpaths under `module: commonjs`.
-- `HttpError.fromError()` no longer throws for an object without a prototype or an error whose code
-  is `constructor`, and keeps thrown plain objects as `cause`.
+
+- The types accept what the documentation shows: `app.onError(honoErrorHandler())`, `asyncHandler()` with `req.params` or Express's own types, `Fastify({ frameworkErrors: handler })`, `cause: err` in a catch, a request context described by an interface. They also accept `exactOptionalPropertyTypes`, the subpaths under `module: commonjs`, and an error or a kit of the CommonJS copy in ESM code.
+- The README is no longer cut off at the end, as it was since 2.0.0, and its manual Express handler sends the headers of the error.
+- `HttpError.fromError()` no longer throws for an object without a prototype or an error whose code is `constructor`, and keeps thrown plain objects as `cause`.
+- `kit.error()` works on runtimes without a global `process`; it threw a `ReferenceError`.
+- In CommonJS the entries of the package share one core, where each had a copy of its own: the `HttpError` that an adapter makes is an `instanceof` the one that you import.
 - `getConfig()` is a snapshot, as documented: changing its `customMessages` changed the kit.
-- A failing hook of the kit, async ones included, never ends the process.
-- Koa: an error after the first bytes cuts the answer instead of being appended to it, and an error
-  after `ctx.respond = false` is answered, as Koa itself does.
+- Koa: an error after the first bytes cuts the answer instead of being appended to it, and an error after `ctx.respond = false` is answered, as Koa itself does.
 - A catalog factory honours `options.message`. An extension called `constructor` is sent.
 
 ### Deprecated
+
 - **Node 20**, which reached end-of-life in April 2026. Every 2.x still runs on it.
 - `CatalogEntry.title` and `ErrorResponseConfig.instance`: they never had an effect.
 
-[SUPPORT.md](SUPPORT.md) lists what 3.0 will change.
-
 ### Specification 1.2
-New or changed requirements (MUST), each with a conformance vector; there are 82 now.
-- Security: validation issues and extension members of a hidden error are omitted; exposing all 5xx
-  by configuration excludes explicitly hidden and system errors; core members are protected under
-  their camelCase names.
-- `retry_after` is an integer, rounded up, and absent for an absolute date or "no hint".
-- `error.code` is sent whatever `expose` says. A status outside the registry keeps its number,
-  with fixed texts.
-- Exposing all 5xx by configuration applies to both formats.
-- A list of issues that was cut ends with `issues_truncated`, with a fixed field and message.
-- The `type` of an error does not change `error.type`; extension members do not override reserved
-  ones.
-- More codes are mapped, at least four causes down; failures without one are reported with the
-  closest; a status declared for the client wins.
-- Cursor pagination is normalized, and a null cursor is sent as null; numeric strings keep their
-  value.
 
-Section 12 now allows a security fix to tighten required output in a minor version.
-
-## [2.1.1] - Unreleased
-
-Only the defects that leaked data, let a request through, ended the process or
-came with 2.1.0. No option, export or type changes.
-
-### Security
-- **`responseTransformer` no longer cancels `toJSON()`.** Since 2.1.0 any
-  transformer, even `(r) => r`, turned class instances into plain objects: the
-  fields an ORM entity hides, such as a password hash, were sent to clients, and
-  Decimals and Buffers changed shape. Class instances now reach the hook by
-  reference, as in 2.0.0: do not edit them in place.
-- **No stack traces in production bundles.** esbuild and Rolldown, on their default
-  platform, replace `process.env.NODE_ENV` with `"development"`, which turned
-  development mode on. It is now read at run time. If you followed our own
-  documentation and wrote `isDevelopment: process.env.NODE_ENV === 'development'`,
-  delete that line: it repeats the default and brings the leak back.
-- **Validation issues of a hidden error are no longer sent.** An error with
-  `expose: false`, which is every 5xx by default, now omits `error.errors` (`errors`
-  in Problem Details) like its message and metadata.
-- **Metadata of a catalog entry is copied for each error.** It was one object for all
-  requests: what one wrote into `err.metadata` was sent to the following ones.
-- **`asyncHandler()` no longer lets a request through** when the wrapped handler
-  rejects without a reason (`Promise.reject()`): Express read it as "carry on" and
-  ran the protected route.
-- **A failing `onError` hook no longer ends the process or replaces the answer.** One
-  that throws or rejects is reported to `onHookError`, which may itself be async, or to
-  `console.error` when there is none.
-
-### Fixed
-- `paginated()` keeps the value of numeric strings, as node-postgres returns
-  `COUNT(*)`, and of BigInt, and computes the pages when `totalPages` is `null`. Since
-  2.1.0 they became `total: 0`, `page: 1`, `limit: 1` and `total_pages: 0`.
-- `kit.error()` works on runtimes without a global `process`; it threw a
-  `ReferenceError`.
-- The README was cut off in the middle of its last section since 2.0.0. Its examples now
-  compile with the types of the frameworks, and its manual Express handler sends the
-  headers of the error (`WWW-Authenticate`, `Retry-After`).
+New and changed requirements are named in [its history](https://github.com/matteo-teodori/http-response-kit/blob/main/spec/SPEC.md#13-history), and each has a conformance vector. A security fix may now tighten required output in a minor version.
 
 ## [2.1.0] - 2026-07-24
 
 Maturity release addressing an external technical audit end to end. No breaking
 changes: every fix is backward compatible.
 
-> **Correction, added with 2.1.1.** The sentence above is wrong. This is what an
+> **Correction, added with 2.2.0.** The sentence above is wrong. This is what an
 > application on 2.0.0 could notice:
 > - Fastify schema-validation failures answer 422, not 400 (`validationStatus: 400`
 >   restores it).
-> - A `retryAfter` that is a fraction, a negative number or a string throws a
->   `RangeError`. A limiter that divides milliseconds by 1000 turned its 429 into a 500.
+> - A `retryAfter` that is a fraction (rounded up since 2.2.0), a negative number or a
+>   string throws a `RangeError`. A limiter that divides milliseconds by 1000 turned its
+>   429 into a 500.
 > - `retryAfter: 0` appears in the body as `retry_after: 0`; it was left out.
 > - `paginated()` clamps: a zero-based `page: 0` is sent as 1, a fractional `limit` is
->   rounded down, strings and BigInt lost their value (fixed in 2.1.1).
-> - `responseTransformer` received class instances without their methods (fixed in 2.1.1).
+>   rounded down, strings and BigInt lost their value (fixed in 2.2.0).
+> - `responseTransformer` received class instances without their methods (fixed in 2.2.0).
 > - `err.headers` is a frozen copy: adding a header to a caught error throws a
 >   `TypeError`. Its values are strings: an array, which TypeScript refused but Node
 >   accepted, is joined with commas, so two cookies become one broken cookie.
