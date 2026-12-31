@@ -1,7 +1,8 @@
 /**
- * Every entry of the `exports` map loads, in ESM and in CommonJS, and gives the same names in
- * both. attw reads the types and publint the manifest, but neither runs the files: without
- * this, an entry that throws when it is imported would be published.
+ * Every entry of the `exports` map loads, in ESM and in CommonJS, and gives the names listed here:
+ * they are the public API of SUPPORT.md, where a name that goes is a major and one that comes a
+ * minor. attw reads the types and publint the manifest, but neither runs the files: without this,
+ * an entry that throws when it is imported would be published.
  */
 import test from 'node:test';
 import assert from 'node:assert';
@@ -10,7 +11,13 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { name, exports } = require('../../package.json');
 const promised = {
-    '.': ['HttpError', 'createApi', 'createErrorCatalog', 'createResponseKit', 'toProblem'],
+    '.': [
+        'HttpClientErrorCode', 'HttpError', 'HttpErrorCode', 'HttpErrorDefinitions', 'HttpInfoCode', 'HttpInfoDefinitions',
+        'HttpRedirectCode', 'HttpRedirectDefinitions', 'HttpServerErrorCode', 'HttpSuccessCode', 'HttpSuccessDefinitions',
+        'PROBLEM_CONTENT_TYPE', 'ResponseKit', 'SystemErrorStatusMap', 'createApi', 'createErrorCatalog', 'createResponseKit',
+        'getErrorDefinition', 'getSuccessDefinition', 'isErrorResponse', 'isProblemDetails', 'isSuccessResponse',
+        'mapSystemError', 'toProblem',
+    ],
     './express': ['asyncHandler', 'errorHandler', 'notFoundHandler'],
     './fastify': ['fastifyErrorHandler', 'fastifyNotFoundHandler'],
     './koa': ['koaErrorHandler', 'koaNotFoundHandler'],
@@ -27,9 +34,7 @@ test('the list above has every entry', () => {
 for (const entry of entries) {
     test(`${entry} loads in ESM and CommonJS`, async () => {
         const specifier = name + entry.slice(1); // a package can import itself by name
-        const esm = Object.keys(await import(specifier)).sort();
-        const cjs = Object.keys(require(specifier)).sort();
-        for (const member of promised[entry]) assert.ok(esm.includes(member), `${specifier} does not export ${member}`);
-        assert.deepStrictEqual(cjs, esm);
+        assert.deepStrictEqual(Object.keys(await import(specifier)).sort(), promised[entry]);
+        assert.deepStrictEqual(Object.keys(require(specifier)).sort(), promised[entry]);
     });
 }

@@ -41,6 +41,12 @@ export type Others = [
     BoundAdapterOptions, CatalogEntry, CursorPaginationInput, ErrorResponseConfig, HttpErrorInfo, HttpErrorLike, HttpErrorOptions, HttpSuccessInfo,
     PaginationInput, PaginationMeta, ProblemOptions, ResponseCasing, ResponseFormat, SuccessResponseConfig, ValidationIssue,
 ];
+export type { ExpressAsyncHandler, ExpressErrorHandler, ExpressLikeRequest, ExpressLikeResponse } from 'http-response-kit/express';
+export type { AdapterOptions as FastifyOptions, FastifyLikeReply, FastifyLikeRequest } from 'http-response-kit/fastify';
+export type { AdapterOptions as KoaOptions, KoaLikeContext } from 'http-response-kit/koa';
+export type { AdapterOptions as HonoOptions, HonoLikeContext } from 'http-response-kit/hono';
+export type { JsonSchema, SchemaCasing } from 'http-response-kit/schemas';
+export type { RequestContext } from 'http-response-kit/context';
 
 // @ts-expect-error A status is a number. Without this error the types were lost, and everything above is `any`.
 new HttpError('404');

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import vm from 'node:vm';
 import { HttpError } from '../src/errors/HttpError';
 import { createResponseKit } from '../src/kit';
-import { HttpClientErrorCode, HttpServerErrorCode } from '../src/constants/status-codes';
+import { HttpClientErrorCode, HttpErrorCode, HttpInfoCode, HttpRedirectCode, HttpServerErrorCode, HttpSuccessCode } from '../src/constants/status-codes';
 import { HttpErrorDefinitions } from '../src/constants/error-definitions';
 import { HttpSuccessDefinitions, HttpRedirectDefinitions, HttpInfoDefinitions } from '../src/constants/success-definitions';
 
@@ -248,6 +248,14 @@ describe('HttpError', () => {
     });
 
     describe('definition consistency (#5)', () => {
+        it.each([
+            ['HttpErrorCode', HttpErrorCode, HttpErrorDefinitions], ['HttpSuccessCode', HttpSuccessCode, HttpSuccessDefinitions],
+            ['HttpRedirectCode', HttpRedirectCode, HttpRedirectDefinitions], ['HttpInfoCode', HttpInfoCode, HttpInfoDefinitions],
+        ])('should have a definition for every status of %s', (_name, statuses, definitions) => {
+            const codes = Object.values(statuses).filter((value) => typeof value === 'number');
+            expect(codes).toEqual(Object.keys(definitions).map(Number));
+        });
+
         it('should have matching code between key and value in HttpErrorDefinitions', () => {
             for (const [key, info] of Object.entries(HttpErrorDefinitions)) {
                 expect(info.code).toBe(Number(key));
