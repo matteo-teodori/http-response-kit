@@ -871,3 +871,19 @@ describe('over HTTP/2', () => {
     });
 });
 
+describe.each([['express 4', express4], ['express 5', express]])('%s: what Express does by itself', (_name, create) => {
+    it('cuts an answer that fails half way and prints the error, and onError is told', async () => {
+        const print = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const onError = vi.fn();
+        const { express: adapter } = createApi();
+        for (const options of [{ onError }, {}]) {
+            const app = create().set('env', 'production');
+            app.get('/', (_req, res) => { res.write('half'); throw new Error('disk failure'); });
+            app.use(adapter.errorHandler(options));
+            await expect((await serve(app))('/')).rejects.toThrow();
+        }
+        expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 500, message: 'disk failure' }), undefined);
+        expect(print.mock.calls.map(([text]) => String(text).split('\n')[0])).toEqual(['Error: disk failure', 'Error: disk failure']);
+        print.mockRestore();
+    });
+});

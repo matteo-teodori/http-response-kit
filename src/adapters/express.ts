@@ -58,23 +58,25 @@ export type ExpressErrorHandler = (
  */
 export function errorHandler(options: AdapterOptions = {}): ExpressErrorHandler {
     return (err, req, res, next) => {
-        if (res.headersSent) {
-            next(err);
-            return;
-        }
-
+        const isTooLate = res.headersSent === true;
         const payload = buildErrorPayload(err, {
             requestId: extractRequestId(req.headers, options.requestIdHeader),
             // `aborted` alone is not enough: a request whose body has been read is complete, and stays so.
             aborted: req.aborted || req.socket?.destroyed,
             status: () => res.statusCode,
             getHeader: (name) => res.getHeader?.(name),
-            removeHeader: (name) => res.removeHeader?.(name),
+            removeHeader: (name) => { if (!isTooLate) res.removeHeader?.(name); },
             // The router's mark on a path parameter that does not decode. Bodies have `expose`.
             isNative: ({ name, status }) => name === 'URIError' && status === 400,
             // As Express itself, which says nothing when the `env` of the app is "test".
-            log: (error) => { if (req.app?.get?.('env') !== 'test') logToConsole(error); },
+            log: (error) => { if (!isTooLate && req.app?.get?.('env') !== 'test') logToConsole(error); },
         }, options);
+
+        if (isTooLate) {
+            // Express cuts the answer that has begun, and writes the error on the console.
+            next(err);
+            return;
+        }
 
         res.setHeader('Content-Type', payload.contentType);
         for (const [name, value] of Object.entries(payload.headers)) {
