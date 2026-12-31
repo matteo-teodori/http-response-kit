@@ -205,6 +205,14 @@ describe('Fastify adapter', () => {
         expect(reply.statusCode).toBe(400);
     });
 
+    it('leaves the `send` of a mock in place, for the unit tests that look at it', () => {
+        const send = vi.fn();
+        const reply = { ...mockReply(), send };
+        fastifyErrorHandler({ kit })(HttpError.notFound(), { headers: {} }, reply);
+        expect(reply.send).toBe(send);
+        expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status_code: 404 }));
+    });
+
     it('removes a stale header from the raw response too: before Fastify 5.12 `removeHeader()` leaves it there', () => {
         const removed: string[] = [];
         const reply = { ...mockReply(), raw: { removeHeader: (name: string) => removed.push(name) } };

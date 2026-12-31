@@ -999,6 +999,19 @@ describe('fastify 5: an answer that a hook refuses', () => {
         }
     });
 
+    it('also when the hook has put into our own body what JSON cannot carry', async () => {
+        const app = start();
+        // The schema of a route can carry a BigInt. Our answer does not pass through it.
+        app.addHook('preSerialization', async (_request, _reply, payload) => Object.assign(payload as object, { tenant: 7n }));
+        app.get<{ Params: { id: string } }>('/users/:id', { schema: { response: { 200: { type: 'object', properties: { tenant: { type: 'integer' } } } } } }, async ({ params }) => {
+            if (params.id !== '1') throw HttpError.notFound('No such user');
+            return {};
+        });
+        expect((await app.inject('/users/1')).json()).toEqual({ tenant: 7 });
+        const res = await app.inject('/users/2');
+        expect([res.statusCode, res.json()]).toEqual([404, expect.objectContaining({ success: false, error: expect.objectContaining({ message: 'No such user' }) })]);
+    });
+
     it('nor does a header of the application that Node refuses end the process or the contract', async () => {
         const app = start();
         app.get('/ok', async (_request, reply) => { reply.header('x-name', 'Łukasz'); return {}; });

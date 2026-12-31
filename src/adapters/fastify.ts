@@ -179,18 +179,21 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
 
     // An `onSend` hook that fails on every answer, such as that of a session whose store is down, fails on
     // ours too, and Fastify then sends the text of that failure. It does so with `send(error)`: ours leaves
-    // instead, past the hooks.
+    // instead, past the hooks and as it is now: a `preSerialization` hook can add what JSON cannot carry.
     const headers = reply.getHeaders?.();
-    reply.send = (body) => {
-        if (!isError(body) || !raw?.writeHead || raw.headersSent) return send.call(reply, body);
-        try {
-            raw.writeHead(payload.status, headers);
-        } catch {
-            // The failure was a header of the application that Node refuses.
-            raw.writeHead(payload.status, { ...payload.headers, 'content-type': payload.contentType });
-        }
-        return raw.end?.(serialize(payload.body));
-    };
+    const text = serialize(payload.body);
+    if (raw?.writeHead) { // not in the mock of a unit test, which looks at its own `send`
+        reply.send = (body) => {
+            if (!isError(body) || raw.headersSent) return send.call(reply, body);
+            try {
+                raw.writeHead?.(payload.status, headers);
+            } catch {
+                // The failure was a header of the application that Node refuses.
+                raw.writeHead?.(payload.status, { ...payload.headers, 'content-type': payload.contentType });
+            }
+            return raw.end?.(text);
+        };
+    }
     reply.send(payload.body);
 }
 
