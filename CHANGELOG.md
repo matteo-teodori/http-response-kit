@@ -81,7 +81,8 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 
 ### Types and calls that change
 
-- `cause` in `HttpErrorOptions` is `unknown`: code that reads `options.cause.message` must narrow it first.
+- `cause` in `HttpErrorOptions` is `unknown`, and `retryAfter` can be `null`, as can the cursors in `CursorPaginationInput`: code that reads them must narrow them first.
+- `err.cause` is always an `Error`. What you give that is not one, such as the plain object of a database client, is now in `err.cause.cause`: code that reads `err.cause.code` must look there.
 - The entries of `HttpErrorDefinitions` and of the other tables are frozen. Assigning to one does not compile, and throws a `TypeError`. To send no hint, use `retryAfter: null`.
 - `HttpError` has the new members `status`, `statusCode`, `problemType`, `problemTitle`, `extensions` and `maxValidationErrors`. A subclass that uses one of these names for something else, or for a getter, does not compile. A `get statusCode() { return this.code; }` can be deleted.
 - An impossible status throws a `RangeError`: in `success()` when it is not an integer between 100 and 599, and in `createErrorCatalog()` instead of inside a request.
@@ -103,7 +104,7 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 
 - The types accept what the documentation shows: `app.onError(honoErrorHandler())`, `asyncHandler()` with `req.params` or Express's own types, `Fastify({ frameworkErrors: handler })`, `cause: err` in a catch, a request context described by an interface. They also accept `exactOptionalPropertyTypes`, the subpaths under `module: commonjs`, and an error or a kit of the CommonJS copy in ESM code.
 - The README is whole: since 2.0.0 it was cut off at the end. Its examples can be pasted into an application, and the one without an adapter sends the headers of the error.
-- `HttpError.fromError()` no longer throws for an object without a prototype or an error whose code is `constructor`, and keeps thrown plain objects as `cause`.
+- `HttpError.fromError()` no longer throws for an object without a prototype or an error whose code is `constructor`, and keeps a thrown plain object, in `err.cause.cause`: it was lost.
 - `kit.error()` works where there is no global `process`, and on Deno without `--allow-env`: it threw.
 - In CommonJS the entries of the package share one core, where each had a copy of its own: the `HttpError` that an adapter makes is an `instanceof` the one that you import.
 - `getConfig()` is a snapshot, as documented: changing its `customMessages` changed the kit.
