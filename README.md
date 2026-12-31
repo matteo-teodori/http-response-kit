@@ -545,7 +545,7 @@ response. Class instances (dates, ORM entities) are your own objects, not copies
 return new ones instead of editing them in place.
 
 `kit.configure(partial)` merges further settings into that instance only. Members that are
-`undefined` leave the setting as it is.
+`undefined` or `NaN` leave the setting as it is.
 
 **Note on `casing`:** it converts the *envelope* keys only (top-level members,
 `error` members, `metadata.pagination` keys). Your `data` payload and custom

@@ -161,6 +161,8 @@ describe('ResponseKit formatting (core behavior)', () => {
             expect(small.error(own).error.errors).toHaveLength(2000);
             expect(small.problem(own, { maxValidationErrors: 2 }).errors).toEqual([...issues(1), cut(3999)]);
             expect(createResponseKit({ maxValidationErrors: Infinity }).problem(HttpError.validation(issues(4000))).errors).toHaveLength(4000);
+            // `Number(process.env.MAX_ISSUES)` where the variable is missing
+            expect(createResponseKit({ maxValidationErrors: NaN }).problem(HttpError.validation(issues(4000))).errors).toHaveLength(1000);
         });
 
         it('should keep the code and message of validation(), with the other options', () => {

@@ -71,6 +71,8 @@ describe('retryAfter validation (M1)', () => {
         expect(new HttpError(429, { headers: { 'Retry-After': '7.5' } }).retryAfter).toBe(8);
         expect(new HttpError(429, { headers: { 'Retry-After': 'about 5' } }).retryAfter).toBe(60); // to Date, the 1st of May 2001
 
+        expect(new HttpError(429, { headers: { 'Retry-After': new Date(8.64e15).toUTCString() } }).retryAfter).toBe(60); // no HTTP-date
+
         const date = 'Thu, 31 Dec 2026 00:00:00 GMT';
         expect(new HttpError(503, { headers: { 'Retry-After': date } }).getHeaders()).toEqual({ 'Retry-After': date });
         expect(new HttpError(429, { retryAfter: 5, headers: { 'retry-after': '3600' } }).getHeaders()).toEqual({ 'Retry-After': '5' });
@@ -169,6 +171,9 @@ describe('Pagination normalization (M2)', () => {
         const expected = { page: 3, limit: 20, total: 105, total_pages: 6, has_next: true, has_prev: true };
         expect(pagination({ page: '3', limit: '20', total: '105' })).toEqual(expected);
         expect(pagination({ page: 3n, limit: 20n, total: 105n })).toEqual(expected);
+        const decimal = (n: number) => ({ digits: [n], valueOf: () => String(n) }); // Prisma, decimal.js
+        const long = (low: number) => ({ low, high: 0, toString: () => String(low) }); // Cassandra, BSON
+        expect(pagination({ page: long(3), limit: 20, total: decimal(105) })).toEqual(expected);
         expect(pagination({ page: 3, limit: 20, total: 105, totalPages: null })).toEqual(expected); // computed, not 0
     });
 
@@ -183,6 +188,7 @@ describe('Pagination normalization (M2)', () => {
         expect(pagination({ nextCursor: 'n', limit: -5, total: NaN })).toEqual({ next_cursor: 'n', limit: 1, total: 0, has_next: true, has_prev: false });
         expect(pagination({ nextCursor: '' })).toEqual({ next_cursor: '', has_next: false, has_prev: false });
         expect(pagination({ nextCursor: null, prevCursor: null })).toEqual({ next_cursor: null, prev_cursor: null, has_next: false, has_prev: false });
+        expect(pagination({ nextCursor: 'n', limit: null, total: null } as never)).toEqual({ next_cursor: 'n', has_next: true, has_prev: false });
         // In proto3 an empty page token asks for the first page: page two still has a way back.
         expect(pagination({ prevCursor: '' })).toMatchObject({ has_prev: true });
     });

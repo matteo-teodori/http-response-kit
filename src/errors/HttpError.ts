@@ -98,7 +98,7 @@ export function parseRetryAfter(value: unknown): number | Date | undefined {
     const text = String(value ?? '').trim();
     if (/^\d{1,15}(\.\d+)?$/.test(text)) return Math.ceil(Number(text));
     const date = new Date(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/.test(text) ? text : NaN);
-    return Number.isNaN(date.getTime()) ? undefined : date;
+    return date.getUTCFullYear() <= 9999 ? date : undefined; // false for an invalid date as well
 }
 
 /** A delay as the header carries it. @internal */

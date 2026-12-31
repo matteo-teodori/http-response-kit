@@ -48,8 +48,8 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 - **Validation on Fastify**: `field` names the property that is missing or should not be there (it was `(body)`), decodes `~1`, and says `(querystring)`, `(params)` or `(headers)` when that is the part that failed. With several issues `message` is always `Validation failed`.
 - **`request_id`** is the same in errors as in successes: the kit's `requestIdProvider` comes before the header. The Fastify 404 has one too, Hono's `requestId()` is recognized, an empty header is not an id, a number becomes a string.
 - **`retry_after`** and the `Retry-After` header of a 429 or a 503 carry the delay that the error or your limiter gives, where they said 60. A ban (403) has one too.
-- **`paginated()`** keeps the value of BigInt and of numeric strings, as node-postgres returns `COUNT(*)`, and computes the pages when `totalPages` is `null`. In 2.1.0 they became `total: 0`, `page: 1`, `limit: 1` and `total_pages: 0`.
-- **`paginatedCursor()`** clamps `limit` (≥ 1) and `total` (≥ 0), and an empty `nextCursor` gives `has_next: false`.
+- **`paginated()`** keeps the value of numbers in another form: a BigInt, a string, as node-postgres returns `COUNT(*)`, a Decimal, a Long. It computes the pages when `totalPages` is `null`. In 2.1.0 they became `total: 0`, `page: 1`, `limit: 1` and `total_pages: 0`.
+- **`paginatedCursor()`** clamps `limit` (≥ 1) and `total` (≥ 0), leaves them out when they are `null`, and gives `has_next: false` for an empty `nextCursor`.
 - **`exposeServerErrors: true`** also applies to `kit.problem()`. In both formats it no longer exposes an error with an explicit `expose: false`, nor a system error.
 - **`kit.problem()` in development mode** has `stack` and `causes`, like `kit.error()`.
 - **BigInt** in `metadata` and in validation issues is sent as a decimal string. A member that contains a cycle is left out.

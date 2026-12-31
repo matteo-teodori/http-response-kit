@@ -33,13 +33,17 @@ function snakeToCamel(key: string): string {
 }
 
 /**
- * Floor to an integer and clamp to a minimum; non-finite inputs fall back to `min`.
- * Numeric strings and BigInt keep their value, whatever the types say: node-postgres
- * returns `COUNT(*)` as a string, and `total: 0` would tell the client there is nothing.
+ * Floor to an integer and clamp to a minimum; what is not a number falls back to `min`. A number
+ * in another form keeps its value, whatever the types say: databases give a count as a string, a
+ * BigInt, a Decimal or a Long, and `total: 0` would tell the client there is nothing.
  */
 function clampInt(value: unknown, min: number): number {
-    const n = typeof value === 'string' || typeof value === 'bigint' ? Number(value) : value;
-    return typeof n === 'number' && Number.isFinite(n) ? Math.max(min, Math.floor(n)) : min;
+    try {
+        const n = Number(value);
+        return Number.isFinite(n) ? Math.max(min, Math.floor(n)) : min;
+    } catch {
+        return min; // an object without a value: `?page[toString]=x` in Express 4
+    }
 }
 
 /** Members of the error envelope that `additionalFields` can never replace (SPEC section 3), as each casing sends them. */
@@ -122,9 +126,12 @@ export class ResponseKit {
         this.configure(config);
     }
 
-    /** Merge partial configuration into this instance. An `undefined` member leaves the setting as it is. */
+    /**
+     * Merge partial configuration into this instance. A member that is `undefined`, or NaN, which is what
+     * `Number()` makes of a missing environment variable, leaves the setting as it is.
+     */
     configure(config: Partial<KitConfig>): void {
-        const given = Object.entries(config).filter(([, value]) => value !== undefined);
+        const given = Object.entries(config).filter(([, value]) => value !== undefined && !Number.isNaN(value));
         Object.assign(this.config, Object.fromEntries(given), {
             customMessages: { ...this.config.customMessages, ...config.customMessages },
         });
@@ -534,8 +541,9 @@ export class ResponseKit {
         };
         if (nextCursor !== undefined) pagination.next_cursor = nextCursor;
         if (prevCursor !== undefined) pagination.prev_cursor = prevCursor;
-        if (limit !== undefined) pagination.limit = clampInt(limit, 1);
-        if (total !== undefined) pagination.total = clampInt(total, 0);
+        // A `null` is "not known" here too: `total: 0` would say that there is nothing.
+        if (limit !== undefined && limit !== null) pagination.limit = clampInt(limit, 1);
+        if (total !== undefined && total !== null) pagination.total = clampInt(total, 0);
 
         return this.success<T[]>({ data, message, metadata: { pagination } });
     }
