@@ -365,6 +365,39 @@ describe('User hooks that return the wrong thing are contained too', () => {
         expect(login.token).toBe('T0K');
     });
 
+    it('a sanitizer sees an entity inside the metadata as JSON shows it, and never the entity itself', () => {
+        class Row { id = 1; token = 'T0K'; at = new Date(0); }
+        class User { id = 1; hash = 'secret'; toJSON() { return { id: this.id }; } }
+        const row = new Row();
+        const err = () => new HttpError(409, { metadata: { row, user: new User() }, extensions: { row, user: new User() } });
+        const editing = createResponseKit({ metadataSanitizer: (m: any) => { delete m.row.token; return m; } });
+        const rebuild = (v: unknown): unknown =>
+            Array.isArray(v) ? v.map(rebuild) : v instanceof Object ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === 'token' ? '***' : rebuild(x)])) : v;
+        const rebuilding = createResponseKit({ metadataSanitizer: rebuild as never });
+
+        const seen = { id: 1, at: '1970-01-01T00:00:00.000Z' };
+        expect(editing.error(err()).metadata).toEqual({ row: seen, user: { id: 1 } });
+        expect(editing.problem(err())).toMatchObject({ row: seen, user: { id: 1 } });
+        expect(row).toEqual(new Row()); // what was deleted is still in the application, and in the logs
+        expect(rebuilding.error(err()).metadata).toEqual({ row: { ...seen, token: '***' }, user: { id: 1 } });
+    });
+
+    it('what a sanitizer deletes is not sent, also when the entity keeps it elsewhere, as those of Mongoose and Sequelize', () => {
+        class Doc {
+            private readonly values = { id: 1, hash: 'secret' };
+            get hash() { return this.values.hash; }
+            toJSON() { return { ...this.values }; }
+        }
+        const kit = createResponseKit({ metadataSanitizer: (m: any) => { delete m.user.hash; return m; } });
+        expect(kit.error(HttpError.conflict('Taken', { user: new Doc() })).metadata).toEqual({ user: { id: 1 } });
+    });
+
+    it('a sanitizer may keep a header of a whole request, which has cycles and its own methods', () => {
+        class Req { headers = { agent: 'UA' }; self = this; get(name: 'agent') { return this.headers[name]; } }
+        const kit = createResponseKit({ metadataSanitizer: ({ req, ...m }: any) => ({ ...m, agent: req.get('agent') }) });
+        expect(kit.error(HttpError.conflict('Taken', { id: 1, req: new Req() })).metadata).toEqual({ id: 1, agent: 'UA' });
+    });
+
     it('a sanitizer runs on the extensions of an error in both formats, and fails closed in both', () => {
         const err = new HttpError(403, { extensions: { token: 'secret', balance: 30 }, metadata: { id: 1 } });
         const safe = createResponseKit({ metadataSanitizer: ({ token: _token, ...rest }) => rest });

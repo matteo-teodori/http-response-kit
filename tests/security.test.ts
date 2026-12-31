@@ -1,4 +1,4 @@
-import { describe, it, expect, expectTypeOf } from 'vitest';
+import { describe, it, expect, expectTypeOf, vi } from 'vitest';
 import createError from 'http-errors';
 import { HttpError } from '../src/errors/HttpError';
 import { createResponseKit } from '../src/kit';
@@ -126,6 +126,37 @@ describe('Security: a responseTransformer does not cancel toJSON()', () => {
         expect(wire(identity.ok(data))).toEqual(wire(kit.ok(data)));
         expect(wire(identity.ok(new User())).data).toEqual({ id: 1 });
         expect(JSON.stringify(identity.error(HttpError.conflict('Taken', { existing: new User() })))).not.toContain('secret');
+    });
+
+    it('nor one that is not enumerable, which ArkType gives to its lists of issues', () => {
+        const hide = <T extends object>(value: T, shown: unknown): T => Object.defineProperty(value, 'toJSON', { value: () => shown });
+        const row = () => hide({ id: 1, hash: 'secret' }, { id: 1 });
+        const issues = () => hide([{ path: ['password'], data: 'secret' }], [{ path: ['password'] }]);
+        const both = createResponseKit({ includeTimestamp: false, responseTransformer: (r) => r, metadataSanitizer: (m) => m });
+        for (const make of [row, issues]) {
+            expect(wire(both.ok(make()))).toEqual(wire(kit.ok(make())));
+            const err = () => new HttpError(409, { metadata: { seen: make() }, extensions: { seen: make() } });
+            expect(wire(both.error(err()))).toEqual(wire(kit.error(err())));
+            expect(wire(both.problem(err()))).toEqual(wire(kit.problem(err())));
+        }
+        expect(JSON.stringify(kit.ok([row(), issues()]))).not.toContain('secret');
+    });
+
+    it('nor does the limit on such a list of issues', () => {
+        const all = Array.from({ length: 5 }, (_, i) => ({ field: `f${i}`, message: 'Wrong', data: 'secret' }));
+        const issues = Object.defineProperty(all, 'toJSON', { value: () => all.map(({ field, message }) => ({ field, message })) });
+        const cut = createResponseKit({ includeTimestamp: false, maxValidationErrors: 3 });
+        for (const { errors } of [cut.error(HttpError.validation(issues)).error, cut.problem(HttpError.validation(issues))]) {
+            expect(errors).toEqual([{ field: 'f0', message: 'Wrong' }, { field: 'f1', message: 'Wrong' }, expect.objectContaining({ code: 'issues_truncated' })]);
+        }
+    });
+
+    it('runs however deep the data is: a client must not be able to switch it off', () => {
+        const deep = JSON.parse('['.repeat(20_000) + ']'.repeat(20_000));
+        const onHookError = vi.fn();
+        const dropping = createResponseKit({ includeTimestamp: false, onHookError, responseTransformer: ({ data: _data, ...rest }) => rest });
+        expect(dropping.ok(deep)).toEqual({ success: true, status_code: 200 });
+        expect(onHookError).not.toHaveBeenCalled();
     });
 
     it('still protects the caller from edits in place, circular data included', () => {

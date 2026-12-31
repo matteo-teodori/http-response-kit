@@ -4,6 +4,7 @@
  */
 
 import type { ValidationIssue } from '../types';
+import { hasToJSON } from '../clone';
 
 /** Issues sent for one error, unless the error, the adapter or the kit has its own limit */
 export const MAX_VALIDATION_ERRORS = 1000;
@@ -23,6 +24,8 @@ export function limitIssues(
     if (!(total > max)) {
         return issues;
     }
-    const kept = issues.slice(0, Math.max(max - 1, 0));
+    // Of a list that chooses what JSON shows of it, that is what must be cut.
+    const shown = hasToJSON(issues) ? (issues.toJSON() as ValidationIssue[]) : issues;
+    const kept = shown.slice(0, Math.max(max - 1, 0));
     return [...kept, { field: '(body)', message: `${total - kept.length} more issues not shown`, code: 'issues_truncated' }];
 }

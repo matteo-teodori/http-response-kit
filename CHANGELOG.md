@@ -16,6 +16,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 ### Security
 
 - **A `responseTransformer` no longer cancels `toJSON()`.** In 2.1.0 any transformer, even `(r) => r`, made plain objects of class instances: the fields that an ORM entity hides, such as a password hash, were sent to clients, and Decimals and Buffers changed shape. The hook gets your own instances again, as in 2.0.0: do not edit them in place.
+- **What a `metadataSanitizer` deletes from an entity is no longer sent.** Mongoose and Sequelize keep the values behind accessors: `delete m.user.passwordHash` did nothing, and the hash left with the answer.
 - **No stack traces from production bundles.** esbuild and Rolldown, on their default platform, replace `process.env.NODE_ENV` with `"development"`, and that turned development mode on. It is now read at run time. If you wrote `isDevelopment: process.env.NODE_ENV === 'development'`, as our documentation said, delete that line: it brings the leak back.
 - **`asyncHandler()` no longer lets a request through** when the handler rejects without a reason (`Promise.reject()`). Express read that as "carry on" and ran the protected route.
 - **A failing hook no longer ends the process or replaces the answer.** An `onError` that throws or rejects did. It is reported to `onHookError`, which may be async too, or without one to `console.error`.
@@ -77,7 +78,7 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 - `HttpError` has the new members `status`, `statusCode`, `problemType`, `extensions` and `maxValidationErrors`. A subclass that uses one of these names for something else, or for a getter, does not compile. A `get statusCode() { return this.code; }` can be deleted.
 - An impossible status throws a `RangeError`: in `success()` when it is not an integer between 100 and 599, and in `createErrorCatalog()` instead of inside a request.
 - `mapSystemError()` gives `undefined` for an `HttpError`. `configure()` ignores members that are `undefined`; they used to reset the setting.
-- `metadataSanitizer` gets a copy of what JSON would show, after `toJSON()`, and not your own object: what it deletes stays in the logs.
+- `metadataSanitizer` gets a copy of what JSON shows, not your own objects: an entity is what its `toJSON()` gives, a date is a string, and what the hook deletes stays in the logs. Only a member with a cycle in it, such as a whole `req`, still holds your instances.
 
 ### Added
 

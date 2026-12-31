@@ -55,6 +55,18 @@ function throughJson(value: unknown): unknown {
     return json === undefined ? undefined : JSON.parse(json);
 }
 
+/**
+ * What a sanitizer may edit: a copy of what JSON shows. Data with a cycle has no JSON, and is most often
+ * a whole `req`, of which a sanitizer keeps a header or two: only the plain objects in it are copied.
+ */
+function editable(value: unknown): unknown {
+    try {
+        return throughJson(value);
+    } catch {
+        return clonePlain(value);
+    }
+}
+
 // What each hook may return, checked at run time: JavaScript and `any` get past the types.
 const isPromise = (value: unknown): boolean => typeof (value as PromiseLike<unknown> | null | undefined)?.then === 'function';
 const isOptionalText = (value: unknown): value is string | null | undefined =>
@@ -376,9 +388,13 @@ export class ResponseKit {
         const data = (this.callHook(source, read, isAnything) ?? {}) as Record<string, unknown>;
         const sanitizer = this.config.metadataSanitizer;
         if (!sanitizer || Object.keys(data).length === 0) return data;
-        // It gets a copy: what it deletes in place must stay in the logs. One that fails must fail
+        // It gets what JSON shows, in a copy: what an entity hides stays hidden, and what the hook
+        // deletes in place stays in the logs and in the caller's own objects. One that fails must fail
         // closed: nothing, rather than unsanitized data.
-        return this.callHook('metadataSanitizer', () => sanitizer(clonePlain(data)), isObject) ?? {};
+        return this.callHook('metadataSanitizer', () => {
+            for (const key of Object.keys(data)) data[key] = editable(data[key]);
+            return sanitizer(data);
+        }, isObject) ?? {};
     }
 
     /**

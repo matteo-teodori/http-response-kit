@@ -180,7 +180,8 @@ export interface KitConfig {
      * Custom response transformer (applied last). Prefer returning a new object
      * over mutating the argument in place: it is given a clone, so if it throws
      * the kit safely falls back to the un-transformed response. Class instances in
-     * it (dates, ORM entities) are your own objects, not copies: never edit those.
+     * it (dates, ORM entities), and what has a `toJSON()`, are your own objects, not
+     * copies: never edit those.
      */
     responseTransformer?: ((response: Record<string, unknown>) => Record<string, unknown>) | undefined;
     /**
@@ -211,7 +212,10 @@ export interface KitConfig {
     messageResolver?: ((error: HttpErrorLike) => string | undefined) | undefined;
     /**
      * Sanitizer applied to the `metadata` and the `extensions` of ERRORS before
-     * serialization, in both formats (strip PII, secrets, internal fields...). The
+     * serialization, in both formats (strip PII, secrets, internal fields...). It gets a
+     * copy of what JSON shows, which it may edit in place: an entity is the plain object
+     * that its `toJSON()` gives, a date is a string. Only a member with a cycle in it,
+     * such as a whole `req`, has no JSON and holds your own class instances. The
      * metadata of `success()`, what a call adds to one response (`additionalFields`,
      * `extensions`) and validation issues do not pass through it.
      */
