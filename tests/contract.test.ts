@@ -11,9 +11,11 @@ import Ajv2020 from 'ajv/dist/2020';
 import type { ValidateFunction } from 'ajv';
 import addFormats from 'ajv-formats';
 import Fastify from 'fastify';
+import { z } from 'zod';
 import { createResponseKit } from '../src/kit';
 import { createApi } from '../src/api';
 import { HttpError } from '../src/errors/HttpError';
+import * as exported from '../src/schemas';
 import { schemas, type SchemaCasing } from '../src/schemas';
 import type { ResponseCasing, ResponseFormat } from '../src/types';
 
@@ -55,13 +57,87 @@ describe('Schema shape', () => {
         expect(schemas({ casing: 'camel' }).problemDetailsSchema.required).toEqual(['type', 'title', 'status']);
     });
 
-    it('openApiComponents exposes the three schemas + a Problem response', () => {
-        const c = schemas().openApiComponents as {
+    it('openApiComponents exposes the three schemas, and responses that refer to them', () => {
+        const set = schemas();
+        const c = set.openApiComponents as {
             schemas: Record<string, unknown>;
-            responses: { Problem: { content: Record<string, unknown> } };
+            responses: Record<string, { description: string; content: Record<string, { schema: { $ref: string } }> }>;
         };
-        expect(Object.keys(c.schemas)).toEqual(['SuccessResponse', 'ErrorResponse', 'ProblemDetails']);
-        expect(c.responses.Problem.content['application/problem+json']).toBeDefined();
+        expect(c.schemas).toEqual({ SuccessResponse: set.successResponseSchema, ErrorResponse: set.errorResponseSchema, ProblemDetails: set.problemDetailsSchema });
+        const described = Object.entries(c.responses).map(([name, { description, content }]) => {
+            expect(description, name).toMatch(/\w/);
+            return [name, ...Object.entries(content).flatMap(([type, { schema }]) => [type, schema.$ref])];
+        });
+        expect(described).toEqual([
+            ...['BadRequest', 'Unauthorized', 'Forbidden', 'NotFound', 'UnprocessableEntity', 'TooManyRequests', 'InternalServerError']
+                .map((name) => [name, 'application/json', '#/components/schemas/ErrorResponse']),
+            ['Problem', 'application/problem+json', '#/components/schemas/ProblemDetails'],
+        ]);
+    });
+
+    it('every schema has a name of its own, the same at each call', () => {
+        const ids = (set: ReturnType<typeof schemas>) => [set.successResponseSchema, set.errorResponseSchema, set.problemDetailsSchema].map(({ $id }) => $id);
+        const at = (names: string[]) => names.map((name) => `https://github.com/matteo-teodori/http-response-kit/schemas/${name}.json`);
+        expect(ids(schemas())).toEqual(at(['success-response', 'error-response', 'problem-details']));
+        expect(ids(schemas({ casing: 'camel' }))).toEqual(at(['success-response.camel', 'error-response.camel', 'problem-details']));
+        expect(exported).toMatchObject(schemas());
+        const { successResponseSchema, errorResponseSchema, problemDetailsSchema } = exported; // code generators name the types after these
+        expect([successResponseSchema, errorResponseSchema, problemDetailsSchema].map(({ title }) => title)).toEqual(['SuccessResponse', 'ErrorResponse', 'ProblemDetails']);
+    });
+
+    it('Zod reads them with z.fromJSONSchema(), as the README says', () => {
+        const schema = z.fromJSONSchema(exported.errorResponseSchema as Parameters<typeof z.fromJSONSchema>[0]);
+        expect(schema.safeParse(createResponseKit().error(HttpError.notFound())).success).toBe(true);
+        expect(schema.safeParse(createResponseKit().ok()).success).toBe(false);
+    });
+});
+
+describe('The schemas refuse what the kit never sends', () => {
+    /** Every member of a body, and those inside it. `data`, and what is in `metadata`, can be anything. */
+    const membersOf = (value: unknown, at: string[] = []): string[][] =>
+        typeof value !== 'object' || value === null ? [] : Object.entries(value).flatMap(([key, member]) =>
+            key === 'data' ? [] : [[...at, key], ...(key === 'metadata' ? [] : membersOf(member, [...at, key]))]);
+    /** The body with one member changed, or removed */
+    const changed = (body: object, path: string[], change: (parent: Record<string, unknown>, key: string) => void): unknown => {
+        const copy = structuredClone(body) as Record<string, unknown>;
+        change(path.slice(0, -1).reduce((parent, key) => parent[key] as Record<string, unknown>, copy), path.at(-1)!);
+        return copy;
+    };
+
+    describe.each(CASINGS)('%s', (casing) => {
+        const kit = createResponseKit({ casing });
+        const err = new HttpError(429, {
+            errorCode: 'QUOTA', metadata: { a: 1 }, validationErrors: [{ field: 'f', message: 'm', code: 'c' }], cause: new Error('x'), instance: '/i',
+        });
+        const status = casing === 'camel' ? 'statusCode' : 'status_code';
+        // A body with every member there is, the members that it needs, and statuses that it cannot have.
+        const bodies: Array<[string, object, string[], string, number[]]> = [
+            [`success:${casing}`, kit.success({ data: 1, message: 'm', metadata: { a: 1 }, requestId: 'r' }), ['success', status], status, [99, 400, 200.5]],
+            [`error:${casing}`, kit.error(err, { requestId: 'r', includeStack: true }),
+                ['success', status, 'error', 'error.type', 'error.title', 'error.message', 'error.errors.0.field', 'error.errors.0.message'], status, [399, 600, 404.5]],
+            ['problem', kit.problem(err, { requestId: 'r' }), ['type', 'title', 'status', 'errors.0.field', 'errors.0.message'], 'status', [99, 600, 404.5]],
+        ];
+
+        it.each(bodies)('%s', (name, body, required, statusName, statuses) => {
+            const validate = compiled[name] ?? problemValidate;
+            assertValid(validate, body, name);
+            for (const path of membersOf(body)) {
+                const label = path.join('.');
+                // An absent member is left out, never null (SPEC section 2), and `success` tells the envelopes apart.
+                expect(validate(changed(body, path, (parent, key) => { parent[key] = parent[key] === false ? true : null; })), `wrong ${label}`).toBe(false);
+                if (path.at(-1) === '0') continue;
+                expect(validate(changed(body, path, (parent, key) => { delete parent[key]; })), `no ${label}`).toBe(!required.includes(label));
+            }
+            for (const wrong of statuses) expect(validate({ ...body, [statusName]: wrong }), String(wrong)).toBe(false);
+        });
+
+        it('dates and URIs that are not, but not an issue with members of its own', () => {
+            expect(compiled[`error:${casing}`]!({ ...kit.error(err), timestamp: 'yesterday' })).toBe(false);
+            expect(compiled[`success:${casing}`]!({ ...kit.ok(), timestamp: 'yesterday' })).toBe(false);
+            for (const member of ['type', 'instance']) expect(problemValidate({ ...kit.problem(err), [member]: 'not a URI' }), member).toBe(false);
+            const { errors: [issue] = [] } = kit.problem(err);
+            expect(problemValidate({ ...kit.problem(err), errors: [{ ...issue, pointer: '#/f' }] })).toBe(true);
+        });
     });
 });
 
