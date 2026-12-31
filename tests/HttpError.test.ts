@@ -59,56 +59,30 @@ describe('HttpError', () => {
     });
 
     describe('factory methods', () => {
-        // Every factory maps to exactly one status code.
-        const factories: Array<[() => HttpError, number]> = [
-            [() => HttpError.badRequest(), 400],
-            [() => HttpError.unauthorized(), 401],
-            [() => HttpError.paymentRequired(), 402],
-            [() => HttpError.forbidden(), 403],
-            [() => HttpError.notFound(), 404],
-            [() => HttpError.methodNotAllowed(), 405],
-            [() => HttpError.notAcceptable(), 406],
-            [() => HttpError.proxyAuthenticationRequired(), 407],
-            [() => HttpError.requestTimeout(), 408],
-            [() => HttpError.conflict(), 409],
-            [() => HttpError.gone(), 410],
-            [() => HttpError.lengthRequired(), 411],
-            [() => HttpError.preconditionFailed(), 412],
-            [() => HttpError.payloadTooLarge(), 413],
-            [() => HttpError.uriTooLong(), 414],
-            [() => HttpError.unsupportedMediaType(), 415],
-            [() => HttpError.rangeNotSatisfiable(), 416],
-            [() => HttpError.expectationFailed(), 417],
-            [() => HttpError.imATeapot(), 418],
-            [() => HttpError.misdirectedRequest(), 421],
-            [() => HttpError.unprocessableEntity(), 422],
-            [() => HttpError.locked(), 423],
-            [() => HttpError.failedDependency(), 424],
-            [() => HttpError.tooEarly(), 425],
-            [() => HttpError.upgradeRequired(), 426],
-            [() => HttpError.preconditionRequired(), 428],
-            [() => HttpError.tooManyRequests(), 429],
-            [() => HttpError.requestHeaderFieldsTooLarge(), 431],
-            [() => HttpError.unavailableForLegalReasons(), 451],
-            [() => HttpError.internalServerError(), 500],
-            [() => HttpError.notImplemented(), 501],
-            [() => HttpError.badGateway(), 502],
-            [() => HttpError.serviceUnavailable(), 503],
-            [() => HttpError.gatewayTimeout(), 504],
-            [() => HttpError.httpVersionNotSupported(), 505],
-            [() => HttpError.variantAlsoNegotiates(), 506],
-            [() => HttpError.insufficientStorage(), 507],
-            [() => HttpError.loopDetected(), 508],
-            [() => HttpError.bandwidthLimitExceeded(), 509],
-            [() => HttpError.notExtended(), 510],
-            [() => HttpError.networkAuthenticationRequired(), 511],
-        ];
+        const factories = {
+            badRequest: 400, unauthorized: 401, paymentRequired: 402, forbidden: 403, notFound: 404, methodNotAllowed: 405,
+            notAcceptable: 406, proxyAuthenticationRequired: 407, requestTimeout: 408, conflict: 409, gone: 410, lengthRequired: 411,
+            preconditionFailed: 412, payloadTooLarge: 413, uriTooLong: 414, unsupportedMediaType: 415, rangeNotSatisfiable: 416,
+            expectationFailed: 417, imATeapot: 418, misdirectedRequest: 421, unprocessableEntity: 422, locked: 423,
+            failedDependency: 424, tooEarly: 425, upgradeRequired: 426, preconditionRequired: 428, tooManyRequests: 429,
+            requestHeaderFieldsTooLarge: 431, unavailableForLegalReasons: 451, internalServerError: 500, notImplemented: 501,
+            badGateway: 502, serviceUnavailable: 503, gatewayTimeout: 504, httpVersionNotSupported: 505, variantAlsoNegotiates: 506,
+            insufficientStorage: 507, loopDetected: 508, bandwidthLimitExceeded: 509, notExtended: 510, networkAuthenticationRequired: 511,
+        } as const;
 
-        it.each(factories)('maps factory #%# to its status code', (make, code) => {
-            const err = make();
-            expect(err.code).toBe(code);
+        it('there is one for every status of the registry', () => {
+            expect(Object.values(factories)).toEqual(Object.keys(HttpErrorDefinitions).map(Number));
+        });
+
+        it.each(Object.entries(factories))('%s() is a %i, and takes a message and metadata', (name, code) => {
+            const make = HttpError[name as keyof typeof factories] as (...args: unknown[]) => HttpError;
+            const metadata = { id: 1 };
+            // These two have the delay in between.
+            const err = [429, 503].includes(code) ? make('Text', 5, metadata) : make('Text', metadata);
+            expect(err).toMatchObject({ code, message: 'Text', metadata, expose: code < 500 });
+            expect([err.isClientError(), err.isServerError()]).toEqual([code < 500, code >= 500]);
+            expect(make().message).toBe(err.details);
             expect(HttpError.isHttpError(err)).toBe(true);
-            expect(err.expose).toBe(code < 500);
         });
 
         it('should create correct 400 error', () => {
@@ -162,6 +136,27 @@ describe('HttpError', () => {
             expect(httpErr.message).toBe('Standard failure');
         });
 
+        it('should have the status under the names that frameworks and error trackers read', () => {
+            expect(new HttpError(404)).toMatchObject({ code: 404, status: 404, statusCode: 404 });
+        });
+
+        it('should recognize the errors of every version of the package, by symbols that can never be renamed', () => {
+            const [brand, hidden] = [Symbol.for('http-response-kit.HttpError'), Symbol.for('http-response-kit.hiddenOnPurpose')];
+            expect(HttpError.isHttpError({ [brand]: true })).toBe(true);
+            const error = new HttpError(500, { expose: false }) as unknown as Record<symbol, unknown>;
+            expect([error[brand], error[hidden]]).toEqual([true, true]);
+        });
+
+        it('should have a stack that starts with its own name, at the line that made it', () => {
+            expect(new HttpError(404, { message: 'No order' }).stack).toMatch(/^HttpError: No order\n +at .*HttpError\.test\.ts/);
+        });
+
+        it('should stop at ten causes, also when they go round in a circle', () => {
+            const cause = new Error('loop');
+            cause.cause = cause;
+            expect(new HttpError(502, { cause }).getCauseChain()).toHaveLength(10);
+        });
+
         it('should identify HttpError instances correctly', () => {
             const err1 = new Error();
             const err2 = new HttpError(404);
@@ -177,15 +172,16 @@ describe('HttpError', () => {
             expect(HttpError.isHttpError(Object.assign(new Error('Taken'), error))).toBe(false);
         });
 
-        it('should serialize correctly via toJSON', () => {
-            const error = new HttpError(429, { retryAfter: 120, metadata: { limit: 100 } });
-            const json = error.toJSON();
-
-            expect(json.code).toBe(429);
-            expect(json.retryAfter).toBe(120);
-            expect(json.details).toBe('The user has sent too many requests in a given amount of time.');
-            expect(json.metadata).toEqual({ limit: 100 });
-            expect(json.name).toBe('HttpError');
+        it('should give JSON for the logs: everything but the extensions, the headers, the stack and the cause', () => {
+            const shown = {
+                message: 'pool exhausted', errorCode: 'DB_DOWN', metadata: { shard: 7 }, retryAfter: 120,
+                validationErrors: [{ field: 'a', message: 'b' }],
+            };
+            const error = new HttpError(503, { ...shown, headers: { 'X-A': '1' }, extensions: { b: 1 }, cause: new Error('disk') });
+            expect(JSON.parse(JSON.stringify(error))).toEqual({
+                ...shown, name: 'HttpError', code: 503, type: 'service_unavailable', title: 'Service Unavailable',
+                details: error.details, expose: false,
+            });
         });
 
         it('should throw RangeError for invalid fallbackCode in fromError', () => {
@@ -216,6 +212,7 @@ describe('HttpError', () => {
             const thrown = { code: 'PGRST116', message: 'no rows in accounts' };
             const err = HttpError.fromError(thrown, 404);
             expect(err.message).toBe('no rows in accounts');
+            expect(err.stack).toContain('no rows in accounts'); // it has none of its own, and the console prints only that
             expect(err.cause?.cause).toBe(thrown);
             expect(JSON.stringify(createResponseKit().error(err))).not.toContain('accounts');
         });

@@ -69,7 +69,9 @@ describe('retryAfter validation (M1)', () => {
         expect(err.getHeaders()).toEqual({ 'X-A': 'b', 'Retry-After': '3600' });
         expect(createResponseKit().error(err).retry_after).toBe(3600);
         expect(new HttpError(429, { headers: { 'Retry-After': '7.5' } }).retryAfter).toBe(8);
-        expect(new HttpError(429, { headers: { 'Retry-After': 'about 5' } }).retryAfter).toBe(60); // to Date, the 1st of May 2001
+        for (const nothing of ['about 5', '5 minutes', '5, 7', '-5', '']) { // to Date, the first is the 1st of May 2001
+            expect(new HttpError(429, { headers: { 'Retry-After': nothing } }).retryAfter, nothing).toBe(60);
+        }
 
         expect(new HttpError(429, { headers: { 'Retry-After': new Date(8.64e15).toUTCString() } }).retryAfter).toBe(60); // no HTTP-date
 
@@ -121,6 +123,7 @@ describe('CRLF header injection (M4)', () => {
         const err = new HttpError(401, { headers });
         headers['X-A'] = 'evil\r\nX-Injected: 1'; // mutate the caller's object afterwards
         expect(err.getHeaders()['X-A']).toBe('safe');
+        expect(() => { err.headers!['X-B'] = 'evil\r\nX-Injected: 1'; }).toThrow(TypeError);
     });
 
     it('coerces header values to immutable strings (closes value-toString TOCTOU)', () => {

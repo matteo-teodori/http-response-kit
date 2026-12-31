@@ -25,9 +25,13 @@ describe('HttpError.fromError() and the status of a foreign error', () => {
     it('takes from a believed error only the headers that belong to an error status', () => {
         const headers = { Allow: 'GET, HEAD', 'Set-Cookie': 'a=1', 'Content-Type': 'text/plain', 'WWW-Authenticate': 'Bearer\r\nX: 1' };
         expect(HttpError.fromError(createError(405, 'Read only', { headers })).getHeaders()).toEqual({ allow: 'GET, HEAD' });
-        const upgrade = { upgrade: 'websocket', connection: 'Upgrade' }; // RFC 9110 §7.8: one without the other is not valid
-        expect(HttpError.fromError(createError(426, { headers: upgrade })).getHeaders()).toEqual(upgrade);
-        expect(HttpError.fromError(createError(415, { headers: { Accept: 'image/png' } })).getHeaders()).toEqual({ accept: 'image/png' });
+        // Those of RFC 9110: 401, 407, 405, 503, 416, 426 (§7.8: an Upgrade without the Connection is not valid) and 415.
+        const tied = {
+            'WWW-Authenticate': 'Bearer', 'Proxy-Authenticate': 'Basic', Allow: 'GET', 'Retry-After': '5', 'Content-Range': 'bytes */9',
+            Upgrade: 'h2c', Connection: 'Upgrade', Accept: 'image/png', 'Accept-Encoding': 'gzip', 'Accept-Patch': 'text/x', 'Accept-Post': 'text/x',
+        };
+        const sent = HttpError.fromError(createError(400, { headers: tied })).getHeaders();
+        expect(new Headers(sent)).toEqual(new Headers(tied));
     });
 
     it('takes its delay, and makes up none', () => {
