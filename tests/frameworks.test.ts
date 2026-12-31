@@ -8,23 +8,37 @@ import diagnostics from 'node:diagnostics_channel';
 import http from 'node:http';
 import http2 from 'node:http2';
 import net from 'node:net';
+import basicAuth from '@fastify/basic-auth';
+import rateLimit from '@fastify/rate-limit';
+import { bodyParser } from '@koa/bodyparser';
 import express from 'express';
 import createError from 'http-errors';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import { Hono } from 'hono';
-import { Hono as Hono4 } from 'hono4';
 import { bearerAuth } from 'hono/bearer-auth';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { requestId } from 'hono/request-id';
 import { validator } from 'hono/validator';
+import { Hono as Hono4 } from 'hono4';
+import { bearerAuth as bearerAuth4 } from 'hono4/bearer-auth';
+import { bodyLimit as bodyLimit4 } from 'hono4/body-limit';
+import { HTTPException as HTTPException4 } from 'hono4/http-exception';
+import { requestId as requestId4 } from 'hono4/request-id';
+import { validator as validator4 } from 'hono4/validator';
 import Koa from 'koa';
+import { z } from 'zod';
 import { createApi, type BoundAdapterOptions } from '../src/api';
 import { HttpError } from '../src/errors/HttpError';
 import { believed, refused, refusedJson } from './support/foreign-errors';
 import { express4, frameworks, Koa2, listen, read, serve, type Setup } from './support/frameworks';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const hono5 = { Hono, HTTPException, bearerAuth, bodyLimit, requestId, validator };
+const hono4 = {
+    Hono: Hono4, HTTPException: HTTPException4, bearerAuth: bearerAuth4, bodyLimit: bodyLimit4, requestId: requestId4, validator: validator4,
+} as unknown as typeof hono5;
 
 describe.each(Object.entries(frameworks))('%s: which statuses reach the client', (name, start) => {
     // Hono 4 gives its handler only what is an Error.
@@ -314,18 +328,20 @@ describe("the framework's own errors keep their status", () => {
         });
     });
 
-    it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: ctx.throw(), and the SyntaxError of its body parsers', async (_name, App) => {
+    it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: ctx.throw(), a bad body, a body too large', async (_name, App) => {
         const app = new App();
         app.use(createApi().koa.errorHandler(quiet));
+        app.use(bodyParser({ jsonLimit: 100 }));
         app.use((ctx) => {
             if (ctx.path === '/throw') ctx.throw(403, 'Not yours', { headers: { 'WWW-Authenticate': 'Bearer' } });
-            throw Object.assign(new SyntaxError('Unexpected end of JSON input'), { status: 400, body: '{"a":' }); // co-body
+            ctx.body = {};
         });
         const send = await serve(app.callback());
         const res = await send('/throw');
         expect(res).toMatchObject({ status: 403, json: { error: { message: 'Not yours' } } });
         expect(res.headers.get('www-authenticate')).toBe('Bearer');
-        expect((await send('/json')).status).toBe(400);
+        expect((await send('/', post('{"a":'))).status).toBe(400);
+        expect((await send('/', post(JSON.stringify({ a: 'x'.repeat(200) })))).status).toBe(413);
     });
 
     it('fastify 5: bodies, also with a parser written as in its documentation', async () => {
@@ -351,14 +367,14 @@ describe("the framework's own errors keep their status", () => {
         expect((await app.inject('/')).json()).toMatchObject({ status_code: 402, error: { message: 'Your plan allows 3 projects' } });
     });
 
-    it('hono 5: HTTPException and the middleware that throws it', async () => {
-        const app = new Hono();
+    it.each([['hono 4', hono4], ['hono 5', hono5]])('%s: HTTPException and the middleware that throws it', async (_name, hono) => {
+        const app = new hono.Hono();
         app.onError(createApi().hono.errorHandler(quiet));
-        app.get('/teapot', () => { throw new HTTPException(418, { message: 'Short and stout' }); });
-        app.get('/down', () => { throw new HTTPException(503, { message: 'secret pool' }); });
-        app.get('/auth', bearerAuth({ token: 't' }), (c) => c.text('in'));
-        app.post('/json', validator('json', (value) => value), (c) => c.text('in'));
-        app.post('/limited', bodyLimit({ maxSize: 5 }), async (c) => c.text(await c.req.text()));
+        app.get('/teapot', () => { throw new hono.HTTPException(418, { message: 'Short and stout' }); });
+        app.get('/down', () => { throw new hono.HTTPException(503, { message: 'secret pool' }); });
+        app.get('/auth', hono.bearerAuth({ token: 't' }), (c) => c.text('in'));
+        app.post('/json', hono.validator('json', (value) => value), (c) => c.text('in'));
+        app.post('/limited', hono.bodyLimit({ maxSize: 5 }), async (c) => c.text(await c.req.text()));
         const send = async (path: string, init?: RequestInit) => app.request(path, init);
         expect(await (await send('/teapot')).json()).toMatchObject({ status_code: 418, error: { message: 'Short and stout' } });
         expect(await (await send('/down')).text()).not.toContain('secret');
@@ -370,6 +386,25 @@ describe("the framework's own errors keep their status", () => {
 });
 
 describe('our own response is a proof too', () => {
+    it('fastify 5: @fastify/basic-auth, @fastify/rate-limit and its ban', async () => {
+        const app = Fastify();
+        app.setErrorHandler(createApi().fastify.errorHandler(quiet));
+        await app.register(rateLimit, { max: 1, ban: 1, timeWindow: 10_000 });
+        await app.register(basicAuth, { validate: async () => { throw new Error('secret'); }, authenticate: { realm: 'staff' } });
+        app.get('/auth', { config: { rateLimit: false }, onRequest: app.basicAuth }, async () => 'in');
+        app.get('/', async () => 'in');
+        const refused = await app.inject({ url: '/auth', headers: { authorization: 'Basic YTpi' } });
+        expect([refused.statusCode, refused.headers['www-authenticate']]).toEqual([401, expect.stringContaining('realm="staff"')]);
+        expect(refused.payload).not.toContain('secret');
+        const answers = [await app.inject('/'), await app.inject('/'), await app.inject('/')];
+        expect(answers.map(({ statusCode }) => statusCode)).toEqual([200, 429, 403]);
+        for (const res of answers.slice(1)) {
+            const delay = Number(res.headers['retry-after']);
+            expect(delay).toBeLessThanOrEqual(10); // the limiter's, not our 60
+            expect(res.json().retry_after).toBe(delay);
+        }
+    });
+
     it('fastify 5: the header that a plugin writes before it throws a bare status', async () => {
         const refusals: Array<[number, Record<string, string>, number]> = [
             [401, { 'www-authenticate': 'Basic' }, 401], // @fastify/basic-auth
@@ -512,25 +547,30 @@ describe('fastify 5: requests that do not match their schema', () => {
     });
 
     it('understands a validator wired by hand: by its issues, or by the name of its error', async () => {
-        const named = (name: string, message: string) => Object.assign(new Error(message), { name });
-        const validators: Record<string, () => unknown> = {
-            '/zod': () => Object.assign(new Error('[{"a": "JSON text"}]'), { issues: [{ path: ['items', 0, 'qty'], message: 'Too small', code: 'too_small' }] }),
-            '/valibot': () => Object.assign(new Error('Wrong type'), { issues: [{ path: [{ key: 'items' }, { key: 0 }], message: 'Wrong type' }] }),
-            '/typebox': () => [{ path: '/items/0', message: 'Expected number' }],
-            '/joi': () => named('ValidationError', '"email" is required'),
-            '/superstruct': () => named('StructError', 'Expected a string'),
-            '/own': () => HttpError.validation([{ field: 'email', message: 'Taken' }]),
+        // Zod is the real one. A package for each of the others would be more code in the job that builds what is published.
+        const fail = (error: unknown) => () => { throw error; };
+        const named = (name: string) => fail(Object.assign(new Error('"items[0].qty" must be a number'), { name }));
+        const validators: Record<string, (body: unknown) => unknown> = {
+            '/zod': (body) => z.object({ items: z.array(z.object({ qty: z.number() })) }).parse(body),
+            '/valibot': fail(Object.assign(new Error('Wrong type'), { issues: [{ path: [{ key: 'items' }, { key: 0 }, { key: 'qty' }], message: 'Expected number' }] })),
+            '/joi': named('ValidationError'), // Yup has the same name
+            '/superstruct': named('StructError'),
+            '/typebox': fail([{ path: '/items/0/qty', message: 'Expected number' }]),
+            '/own': fail(HttpError.validation([{ field: 'items.0.qty', message: 'Taken' }])),
         };
         const app = start();
-        for (const [url, fail] of Object.entries(validators)) {
-            app.post(url, { schema: { body: {} }, validatorCompiler: () => () => ({ error: fail() }) as never }, async () => ({}));
+        for (const [url, parse] of Object.entries(validators)) {
+            const validate = (body: unknown) => { try { return { value: parse(body) }; } catch (error) { return { error }; } };
+            app.post(url, { schema: { body: {} }, validatorCompiler: () => validate as never }, async () => ({}));
         }
-        expect(await errorOf(app, '/zod', {})).toMatchObject({ message: 'Validation failed', errors: [{ field: 'items.0.qty', message: 'Too small', code: 'too_small' }] });
-        expect((await errorOf(app, '/valibot', {})).errors).toEqual([{ field: 'items.0', message: 'Wrong type' }]);
-        expect((await errorOf(app, '/typebox', {})).errors).toEqual([{ field: 'items.0', message: 'Expected number' }]);
-        expect((await errorOf(app, '/joi', {})).errors).toEqual([{ field: '(body)', message: '"email" is required' }]);
-        expect((await errorOf(app, '/superstruct', {})).errors).toEqual([{ field: '(body)', message: 'Expected a string' }]);
-        expect((await errorOf(app, '/own', {})).errors).toEqual([{ field: 'email', message: 'Taken' }]);
+        const issues = async (url: string) => (await errorOf(app, url, { items: [{ qty: 'x' }] })).errors;
+        expect(await issues('/zod')).toEqual([{ field: 'items.0.qty', message: expect.stringContaining('expected number'), code: 'invalid_type' }]);
+        expect(await issues('/valibot')).toEqual([{ field: 'items.0.qty', message: expect.stringContaining('Expected number') }]);
+        expect(await issues('/typebox')).toEqual([{ field: 'items.0.qty', message: 'Expected number' }]);
+        for (const url of ['/joi', '/superstruct']) {
+            expect(await issues(url), url).toEqual([{ field: '(body)', message: expect.stringMatching(/items(\[0\]|\.0)\.qty/) }]);
+        }
+        expect(await issues('/own')).toEqual([{ field: 'items.0.qty', message: 'Taken' }]);
     });
 
     it('understands AJV for a schema with $async, which rejects', async () => {
@@ -625,9 +665,9 @@ describe("the framework's own request id", () => {
         }
     });
 
-    it('hono 5: the one of its requestId() middleware', async () => {
-        const app = new Hono();
-        app.use(requestId({ generator: () => 'hono-id' }));
+    it.each([['hono 4', hono4], ['hono 5', hono5]])('%s: the one of its requestId() middleware', async (_name, hono) => {
+        const app = new hono.Hono();
+        app.use(hono.requestId({ generator: () => 'hono-id' }));
         app.onError(createApi().hono.errorHandler(quiet));
         app.get('/', () => { throw HttpError.conflict(); });
         const id = async (sent?: string) => (await read(await app.request('/', { headers: sent ? { 'x-request-id': sent } : {} }))).json.request_id;
@@ -953,7 +993,7 @@ describe.each([['koa 2', Koa2], ['koa 3', Koa]])('%s', (_name, App) => {
     });
 });
 
-describe.each([['hono 4', Hono4 as unknown as typeof Hono], ['hono 5', Hono]])('%s', (_name, App) => {
+describe.each([['hono 4', hono4], ['hono 5', hono5]])('%s', (_name, hono) => {
     it('answers a middleware that fails after the answer was made', async () => {
         const afterwards: Record<string, (res: globalThis.Response) => unknown> = {
             'nobody touched it': () => undefined,
@@ -962,7 +1002,7 @@ describe.each([['hono 4', Hono4 as unknown as typeof Hono], ['hono 5', Hono]])('
         };
         for (const [what, touch] of Object.entries(afterwards)) {
             const onError = vi.fn();
-            const app = new App();
+            const app = new hono.Hono();
             app.onError(createApi().hono.errorHandler({ onError }));
             app.use(async (c, next) => { c.header('X-Cors', 'yes'); await next(); await touch(c.res); throw new Error('boom'); });
             // The headers of an answer of fetch() cannot be changed.
@@ -981,11 +1021,11 @@ describe.each([['hono 4', Hono4 as unknown as typeof Hono], ['hono 5', Hono]])('
 
     it('sends the answer that an HTTPException carries when that is not an error, such as a redirect', async () => {
         const onError = vi.fn();
-        const app = new App();
+        const app = new hono.Hono();
         app.onError(createApi().hono.errorHandler({ onError }));
         app.use(async (c, next) => { c.header('X-Cors', 'yes'); await next(); });
-        app.get('/', (c) => { throw new HTTPException(302, { res: c.redirect('/login') }); });
-        app.get('/deep', () => { throw new HTTPException(302, { res: new Response(null, { status: 302, headers: { Location: '/login' } }) }); }); // without a `c`
+        app.get('/', (c) => { throw new hono.HTTPException(302, { res: c.redirect('/login') }); });
+        app.get('/deep', () => { throw new hono.HTTPException(302, { res: new Response(null, { status: 302, headers: { Location: '/login' } }) }); }); // without a `c`
         for (const path of ['/', '/deep']) {
             const res = await app.request(path);
             expect([res.status, res.headers.get('location'), res.headers.get('x-cors')], path).toEqual([302, '/login', 'yes']);
