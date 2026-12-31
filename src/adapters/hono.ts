@@ -79,14 +79,18 @@ export function honoErrorHandler(options: AdapterOptions = {}) {
             c.res = new Response(null, headers && { headers });
         }
 
-        const { signal } = c.req.raw ?? {};
+        // On Node the connection says whether the client is still there. In version 1 of Hono's server a look at the
+        // signal begins to read the body: when nobody goes on, the next request on that connection is lost.
+        const { incoming } = c.env ?? {};
+        const isThere = incoming?.socket?.destroyed === false && !incoming.aborted;
+        const { signal } = isThere ? {} : c.req.raw ?? {};
         const payload = buildErrorPayload(err, {
             // The id of Hono's own middleware first: it is the header, unless that was not acceptable.
             requestId:
                 requestIdOf(c.get?.('requestId')) ?? requestIdOf(c.req.header(options.requestIdHeader ?? 'x-request-id')),
             aborted: signal?.aborted,
             abortReason: signal?.reason,
-            isHttp2: c.env?.incoming?.httpVersionMajor === 2,
+            isHttp2: incoming?.httpVersionMajor === 2,
             getHeader: (name) => c.res?.headers.get(name),
             removeHeader: (name) => c.header?.(name, undefined),
             // An HTTPException, recognized as Hono's own handler does. Its headers are in its `res`.

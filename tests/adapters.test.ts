@@ -271,6 +271,19 @@ describe('Hono adapter', () => {
         // 503 message is not exposable by default
         expect(captured.body.error.message).not.toBe('Down');
     });
+
+    it.each([
+        ['on Node, where the client is still there', { incoming: { aborted: false, socket: { destroyed: false } } }, false],
+        ['on Node, where the connection is closed', { incoming: { aborted: false, socket: { destroyed: true } } }, true],
+        ['on Node over HTTP/2, where the client gave up this request only', { incoming: { aborted: true, socket: { destroyed: false } } }, true],
+        ['on Workers, whose `env` has only the bindings', { incoming: {} }, true],
+        ['where there is no `env`', undefined, true],
+    ])('looks at the signal of the request, which on Node can begin to read its body, only if it has to: %s', (_where, env, isRead) => {
+        const signal = vi.fn(() => AbortSignal.abort());
+        const raw = Object.defineProperty({}, 'signal', { get: signal });
+        honoErrorHandler({ kit, onError: () => undefined })(new Error('x'), { env, req: { header: () => undefined, raw }, json: () => undefined });
+        expect(signal.mock.calls.length > 0).toBe(isRead);
+    });
 });
 
 describe('an onError hook that fails', () => {
