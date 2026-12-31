@@ -45,7 +45,8 @@ adapters separately. `BoundApi`/`BoundAdapterOptions` are exported types.
 
 Constructor: `new HttpError(status, options)` with options:
 `message, metadata, cause, retryAfter, expose, errorCode, validationErrors, maxValidationErrors,
-headers, instance, type, title, extensions`. The status is in `err.code`, `err.status` and `err.statusCode`.
+headers, instance, type, title, extensions`. The status is in `err.code`. `err.status` and `err.statusCode`
+are for other libraries, and only there when the text may be sent.
 
 - `retryAfter`: seconds (rounded up) or a `Date`; 429 and 503 default to 60, `null` sends no hint.
 - `type` + `title` + `extensions`: RFC 9457 type (a URI, or a name joined to `problemTypeBase`), what it means

@@ -94,7 +94,7 @@ const CLIENT_LEFT = 'Request aborted by the client';
 /** Applies the rule of `errors/own-status`, with the two proofs that only an adapter has. */
 function readError(err: unknown, exchange: Exchange): HttpError {
     if (HttpError.isHttpError(err)) {
-        return err;
+        return HttpError.fromError(err);
     }
     const error = Object(err) as ForeignError;
     const { aborted, abortReason } = exchange;

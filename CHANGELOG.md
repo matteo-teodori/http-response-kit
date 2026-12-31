@@ -23,6 +23,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 - **On Fastify the text of a failing hook no longer reaches the client.** An `onSend` or `preSerialization` hook that always fails, such as that of a session whose store is down, failed on our answer too. Fastify then sent its message, with the address of the store.
 - **A header of an error no longer ends the process in HTTP/2.** The `Upgrade` that a 426 needs did, at each request: HTTP/2 has no such header. It is now dropped, and reported to `onHookError`.
 - **The validation issues of a hidden error are hidden too**, like its message and metadata. Hidden means `expose: false`, the default of every 5xx.
+- **A hidden error stays hidden after `ctx.throw(400, err)`**, which is `createError(400, err)` of http-errors. That declares public whatever it is given with a 4xx, so the original text was sent. A 5xx made public with `expose: true` is now hidden there as well, as it always was after `ctx.throw(err)`: `throw` it as it is.
 - **Each error has its own copy of the `metadata` in its catalog entry.** It was one object for all requests: what one wrote into `err.metadata` was sent to the following ones.
 
 ### Statuses that change
@@ -84,7 +85,7 @@ The text of an error that declares itself a 4xx, or public with `expose: true`, 
 - `cause` in `HttpErrorOptions` is `unknown`, and `retryAfter` can be `null`, as can the cursors in `CursorPaginationInput`: code that reads them must narrow them first.
 - `err.cause` is always an `Error`. What you give that is not one, such as the plain object of a database client, is now in `err.cause.cause`: code that reads `err.cause.code` must look there.
 - The entries of `HttpErrorDefinitions` and of the other tables are frozen. Assigning to one does not compile, and throws a `TypeError`. To send no hint, use `retryAfter: null`.
-- `HttpError` has the new members `status`, `statusCode`, `problemType`, `problemTitle`, `extensions` and `maxValidationErrors`. A subclass that uses one of these names for something else, or for a getter, does not compile. A `get statusCode() { return this.code; }` can be deleted.
+- `HttpError` has the new members `status`, `statusCode`, `problemType`, `problemTitle`, `extensions` and `maxValidationErrors`. A subclass that uses one of these names for something else, or for a getter, does not compile. In place of a `get statusCode() { return this.code; }` use `code`: every error has it.
 - An impossible status throws a `RangeError`: in `success()` when it is not an integer between 100 and 599, and in `createErrorCatalog()` instead of inside a request.
 - `mapSystemError()` gives `undefined` for an `HttpError`. `configure()` ignores members that are `undefined`; they used to reset the setting.
 - `metadataSanitizer` gets a copy of what JSON shows, not your own objects: an entity is what its `toJSON()` gives, a date is a string, and what the hook deletes stays in the logs. Only a member with a cycle in it, such as a whole `req`, still holds your instances.
@@ -92,7 +93,7 @@ The text of an error that declares itself a 4xx, or public with `expose: true`, 
 ### Added
 
 - **`type`, its `title`, and `extensions` on `HttpError` and on catalog entries** (RFC 9457): a problem type of its own, and data for the client, that also pass through an adapter. The `title` of a catalog entry, ignored until now, is sent when the entry has a `type`. `kit.error()` shows the extensions inside `metadata`. The `metadataSanitizer` runs on them in both formats.
-- **`status` and `statusCode` on `HttpError`**, which frameworks, `http-errors` and error trackers read: where our handler is not in charge, a 404 is no longer a 500, nor an incident.
+- **`status` and `statusCode` on `HttpError`**, which frameworks, `http-errors` and error trackers read: where our handler is not in charge, a 404 is no longer a 500, nor an incident. An error whose text is hidden does not have them: some, such as older versions of NestJS, send the text of whatever has a status.
 - **`koaNotFoundHandler()` and `honoNotFoundHandler()`**, also through `createApi()`.
 - **`retryAfter: null`**: no hint, also in `tooManyRequests()` and `serviceUnavailable()`.
 - **`hideSystemErrorCodes`** keeps `ECONNREFUSED` and the like out of the answers. The default is `false`.

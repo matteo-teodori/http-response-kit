@@ -171,6 +171,15 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
         expect(res).toMatchObject({ status: 404, json: { status: 404, title: 'Not Found', detail: 'No such order' } });
     });
 
+    it('hides an HttpError that is hidden, also when somebody passes it through http-errors with a 4xx', async () => {
+        const onError = vi.fn();
+        const send = await start({ options: { onError }, fail: () => { throw createError(400, new HttpError(502, { message: 'secret', metadata: { dsn: 'secret' } })); } });
+        const res = await send('/fail');
+        expect(res.status).toBe(502);
+        expect(res.text).not.toContain('secret');
+        expect(onError.mock.lastCall![0]).toMatchObject({ code: 502, message: 'secret', expose: false });
+    });
+
     it('hides an unknown error, and gives it to onError', async () => {
         const onError = vi.fn();
         const send = await start({ options: { onError }, fail: () => { throw new Error('secret dsn'); } });

@@ -22,12 +22,21 @@ import { limitIssues } from './validation';
  */
 const HTTP_ERROR_BRAND: unique symbol = Symbol.for('http-response-kit.HttpError');
 
-/** Marks an error whose maker wrote `expose: false`, as opposed to a 5xx that is hidden by default. */
+/** On an error that is made hidden: `true` if its maker wrote `expose: false`, `false` for a 5xx, hidden by default. */
 const HIDDEN_ON_PURPOSE: unique symbol = Symbol.for('http-response-kit.hiddenOnPurpose');
 
 /** Whether a kit's `exposeServerErrors` has to leave this error alone. @internal */
 export function isHiddenOnPurpose(error: HttpError): boolean {
     return (error as { [HIDDEN_ON_PURPOSE]?: boolean })[HIDDEN_ON_PURPOSE] === true;
+}
+
+/**
+ * Whether the text of the error may be sent. `createError(400, err)` of http-errors, which is Koa's
+ * `ctx.throw(400, err)`, writes that status and `expose: true` on any error. One that is made hidden has no
+ * `status` before that, and stays hidden.
+ */
+function isShown(error: HttpError): boolean {
+    return error.expose && !(HIDDEN_ON_PURPOSE in error && error.status !== undefined);
 }
 
 /** RFC 9110 forbids CR/LF (and NUL) in header field names and values. */
@@ -205,10 +214,11 @@ export class HttpError extends Error {
 
     /**
      * Same as `code`, under the two names that frameworks, `http-errors` and error trackers
-     * read. Plain properties rather than getters: Koa assigns `err.status`.
+     * read. An error with a hidden text has neither, because many of them send the text of what has a
+     * status. Plain properties rather than getters: Koa assigns `err.status`.
      */
-    readonly status: number;
-    readonly statusCode: number;
+    readonly status?: number;
+    readonly statusCode?: number;
 
     /** Lowercase error type identifier */
     readonly type: string;
@@ -288,8 +298,12 @@ export class HttpError extends Error {
         this.metadata = options.metadata;
         this.retryAfter = normalizeRetryAfter(retryAfter);
         this.expose = options.expose ?? errorInfo.code < 500;
-        // Not enumerable: it is not for the logs.
-        Object.defineProperty(this, HIDDEN_ON_PURPOSE, { value: options.expose === false });
+        if (!this.expose) {
+            delete (this as { status?: number }).status;
+            delete (this as { statusCode?: number }).statusCode;
+            // Not enumerable: it is not for the logs.
+            Object.defineProperty(this, HIDDEN_ON_PURPOSE, { value: options.expose === false });
+        }
         this.errorCode = options.errorCode;
         this.validationErrors = options.validationErrors;
         this.maxValidationErrors = options.maxValidationErrors;
@@ -318,7 +332,7 @@ export class HttpError extends Error {
      * Falls back to the generic definition message when `expose` is false.
      */
     get safeMessage(): string {
-        return this.expose ? this.message : this.details;
+        return isShown(this) ? this.message : this.details;
     }
 
     /**
@@ -374,7 +388,7 @@ export class HttpError extends Error {
      * ```
      */
     toProblemDetails(options: ProblemOptions = {}): ProblemDetails {
-        const exposed = options.expose ?? this.expose;
+        const exposed = options.expose ?? isShown(this);
         const type = problemTypeUri(this.problemType ?? this.type, options.typeBase);
         // A title belongs to a type. That of `about:blank`, and of a status, is the name of the status.
         const hasOwnType = this.problemType !== undefined && type !== 'about:blank';
@@ -669,6 +683,8 @@ export class HttpError extends Error {
      */
     static fromError(error: unknown, fallbackCode = 500): HttpError {
         if (HttpError.isHttpError(error)) {
+            // For whoever reads it from here on: the logs, a `messageResolver`.
+            if (error.expose && !isShown(error)) Object.assign(error, { expose: false });
             return error;
         }
 

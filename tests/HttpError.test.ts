@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import createError from 'http-errors';
 import vm from 'node:vm';
 import { HttpError } from '../src/errors/HttpError';
 import { createResponseKit } from '../src/kit';
+import { toProblem } from '../src/responses/problem';
 import { HttpClientErrorCode, HttpErrorCode, HttpInfoCode, HttpRedirectCode, HttpServerErrorCode, HttpSuccessCode } from '../src/constants/status-codes';
 import { HttpErrorDefinitions } from '../src/constants/error-definitions';
 import { HttpSuccessDefinitions, HttpRedirectDefinitions, HttpInfoDefinitions } from '../src/constants/success-definitions';
@@ -138,13 +140,55 @@ describe('HttpError', () => {
 
         it('should have the status under the names that frameworks and error trackers read', () => {
             expect(new HttpError(404)).toMatchObject({ code: 404, status: 404, statusCode: 404, cause: undefined });
+            expect(new HttpError(503, { expose: true })).toMatchObject({ code: 503, status: 503, statusCode: 503 });
+        });
+
+        it('should not have it there when its text is hidden: NestJS, micro and others send the text of what has a status', () => {
+            for (const hidden of [new HttpError(502), new HttpError(403, { expose: false }), HttpError.fromError(new Error('dsn'))]) {
+                expect(['status' in hidden, 'statusCode' in hidden], String(hidden.code)).toEqual([false, false]);
+            }
+        });
+
+        it('should leave alone a class of the application that has one of the two as a getter', () => {
+            class AppError extends HttpError {}
+            Object.defineProperty(AppError.prototype, 'statusCode', { get(this: HttpError) { return this.code; } });
+            expect([new AppError(404).statusCode, new AppError(502).statusCode]).toEqual([404, 502]);
+        });
+
+        describe('through http-errors, which writes a status and an `expose` on any error: `ctx.throw(400, err)`', () => {
+            const secret = { message: 'secret', metadata: { dsn: 'secret' }, validationErrors: [{ field: 'secret', message: 'x' }] };
+            const through = (make: () => HttpError) =>
+                [createError(make()), ...[400, 403, 500, 503].map((status) => createError(status, make()))] as HttpError[];
+
+            it.each([
+                ['a 5xx', () => new HttpError(502, secret)],
+                ['a 403 with `expose: false`', () => new HttpError(403, { ...secret, expose: false })],
+            ])('%s stays hidden', (_what, make) => {
+                const seen: unknown[] = [];
+                const kit = createResponseKit({ messageResolver: ({ expose }) => { seen.push(expose); return undefined; } });
+                for (const error of through(make)) {
+                    // Before the kit: it is for whoever has none.
+                    expect([error.safeMessage, error.toProblemDetails().detail]).toEqual([error.details, error.details]);
+                    expect(JSON.stringify([toProblem(error), kit.error(error), kit.problem(error)])).not.toContain('secret');
+                    expect([error.code, error.message]).toEqual([make().code, 'secret']); // for the logs
+                }
+                expect(seen).toEqual(Array(10).fill(false));
+            });
+
+            it('a 404 keeps its text, and so does an error that the application exposes afterwards', () => {
+                for (const error of through(() => HttpError.notFound('No such order'))) {
+                    expect(createResponseKit().error(error)).toMatchObject({ status_code: 404, error: { message: 'No such order' } });
+                }
+                const error = Object.assign(HttpError.fromError(new Error('Back at five'), 503), { expose: true });
+                expect(createResponseKit().error(error).error.message).toBe('Back at five');
+            });
         });
 
         it('should recognize the errors of every version of the package, by symbols that can never be renamed', () => {
             const [brand, hidden] = [Symbol.for('http-response-kit.HttpError'), Symbol.for('http-response-kit.hiddenOnPurpose')];
             expect(HttpError.isHttpError({ [brand]: true })).toBe(true);
-            const error = new HttpError(500, { expose: false }) as unknown as Record<symbol, unknown>;
-            expect([error[brand], error[hidden]]).toEqual([true, true]);
+            const hiddenOf = (error: object) => (error as Record<symbol, unknown>)[hidden];
+            expect([new HttpError(500, { expose: false }), new HttpError(500), new HttpError(404)].map(hiddenOf)).toEqual([true, false, undefined]);
         });
 
         it('should have a stack that starts with its own name, at the line that made it', () => {
