@@ -3,6 +3,9 @@
 `http-response-kit` is meant to be adopted as a long-lived standard. This
 document states what stability you can rely on.
 
+The library is complete. It gets a release when a new version of Node or of a framework
+needs one, and for security. A long silence means that nothing was needed.
+
 ## Semantic Versioning
 
 The package follows [Semantic Versioning 2.0.0](https://semver.org/). Given a
@@ -10,7 +13,9 @@ version `MAJOR.MINOR.PATCH`:
 
 - **PATCH** — bug fixes only; no observable contract change. The one exception is
   a security fix, which may hide what a response was leaking.
-- **MINOR** — new, backward-compatible functionality. Existing code keeps working.
+- **MINOR** — new, backward-compatible functionality. Existing code keeps working. An
+  answer that was wrong may become right: the changelog names every status, member and
+  header that changes.
 - **MAJOR** — a breaking change to the public API or the wire format.
 
 The **public API** is everything exported from `http-response-kit` and its
@@ -46,7 +51,9 @@ spec major, except a security fix, which may tighten it in a minor.
   module resolution mode. The package itself is built with 6.0 until typescript-eslint
   supports 7.
 
-## What 3.0 will change
+## What a 3.0 would change
+
+No 3.0 is planned. If a reason for one ever comes, these changes wait for it:
 
 - The syscall code of a hidden error is not sent (`hideSystemErrorCodes` becomes `true`).
 - 429 and 503 send no `Retry-After` unless you give one. Today they say 60 seconds.
@@ -58,6 +65,6 @@ spec major, except a security fix, which may tighten it in a minor.
 
 ## Reporting issues
 
-- **Bugs / features:** open a GitHub issue using the provided templates.
-- **Security vulnerabilities:** follow [SECURITY.md](SECURITY.md) (private
-  disclosure, 72-hour acknowledgement SLA) — do not open a public issue.
+- **Bugs:** open a GitHub issue.
+- **Security vulnerabilities:** follow [SECURITY.md](SECURITY.md), and do not open a
+  public issue.
