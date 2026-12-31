@@ -6,7 +6,7 @@ What each version changed is in [section 13](#13-history).
 This document defines the language-agnostic contract implemented by
 http-response-kit. Any implementation, in any language, that produces the
 outputs defined here and passes the [conformance vectors](vectors/vectors.json)
-may claim conformance with "http-response-kit spec v1".
+may claim conformance with this version of it: "http-response-kit spec 1.2".
 
 The key words MUST, MUST NOT, SHOULD and MAY are to be interpreted as
 described in RFC 2119.
@@ -36,6 +36,7 @@ metadata, and key casing. It does not prescribe language API shape
 - `success` MUST be the boolean `true`; `status_code` MUST be the integer HTTP status.
 - `timestamp` (ISO 8601 UTC) MUST be included by default and MUST be omittable via configuration.
 - `data`, `message`, `metadata`, `request_id` MUST be omitted when absent (never `null`).
+  An empty `message`, `metadata` or `request_id` counts as absent; an empty `data` does not.
 - For statuses 204, 205 and 304 the `data` member MUST be omitted even if provided.
   These statuses carry no HTTP message body: the transport layer MUST send them
   without a body (e.g. `res.status(204).end()`), regardless of what the formatter
@@ -48,6 +49,7 @@ metadata, and key casing. It does not prescribe language API shape
 {
   "success": false,
   "status_code": 404,
+  "timestamp": "2026-01-01T00:00:00.000Z",
   "error": {
     "type": "not_found",
     "title": "Not Found",
@@ -69,6 +71,8 @@ metadata, and key casing. It does not prescribe language API shape
   keep the phrases that preceded RFC 9110.) Any other 4xx or 5xx MUST keep its
   number, with `unknown_client_error`, `Unknown Client Error` and `An unknown client
   error occurred.`, or the same three with "server".
+- `timestamp`: as in section 2. `code`, `errors`, `metadata` and `request_id` MUST be omitted
+  when absent or empty.
 - `error.code` (optional) is a stable, application-defined machine-readable
   code. Implementations MUST NOT place it anywhere else (e.g. metadata).
 - `retry_after` (integer seconds, ≥ 0; a fraction is rounded up) MUST be present when
@@ -127,14 +131,17 @@ issues not shown`, its `code` `issues_truncated`. It counts towards the bound.
 Implementations MUST be able to emit RFC 9457 bodies with
 `Content-Type: application/problem+json`:
 
-- `type`: the type given to the error when that is a URI; otherwise
-  `<configured base URI>/<name>`, where the name is the one given to the error or
-  its `error.type`, and a slash that ends the base is not doubled; without a base URI,
+- `type`: the type given to the error when that is a URI or a path that starts with `/`;
+  otherwise `<configured base URI>/<name>`, where the name is the one given to the error
+  or its `error.type`, and a slash that ends the base is not doubled; without a base URI,
   `about:blank`;
 - `title`: the one given to the error for its type, when that type is sent; otherwise that
   of section 3. `status`: as in section 3. `detail`: the exposure-checked message;
-- extensions: `code`, `errors`, `request_id`, plus arbitrary members, of the error
-  or of the single response, that MUST NOT override reserved ones;
+- `instance`: the one given to the response, or to the error;
+- extensions: `code`, `errors`, `request_id`, plus arbitrary members, of the error or of
+  the single response. The arbitrary ones MUST NOT replace a member that the problem
+  has without them; one of the response replaces that of the error;
+- `instance`, `code`, `errors` and `request_id` are omitted when absent or empty;
 - `metadata`, `timestamp` and `retry_after` are not part of this output: the delay
   travels in the `Retry-After` header. Section 10 (casing) does not apply to it.
 
@@ -164,7 +171,9 @@ for a TLS handshake (`ERR_SSL_*`) or an HTTP answer (`HPE_*`) that is not valid,
 CERT_UNTRUSTED for a certificate refused for a reason without a name (`UNSPECIFIED`).
 
 An error that declares an HTTP status for the client MUST keep it, whatever its code: a
-request aborted by our own client is a 400 even when it carries ECONNABORTED.
+request aborted by our own client is a 400 even when it carries ECONNABORTED. It shows
+its text as section 4 says, no platform code, and no delay but its own. Any other error
+is by default a 500.
 
 The lookup MUST traverse nested error causes (the error and at least four levels of
 `cause`, with a bound) so wrapped failures (e.g. `fetch failed`) are recognized.
@@ -180,26 +189,29 @@ malformed value can never reach the client contract: `page` clamped to an
 integer ≥ 1, `limit` to an integer ≥ 1 (avoids division by zero), `total` to an
 integer ≥ 0; non-integer values are floored. A number in another form that the
 language offers, such as a numeric string from a database, MUST keep its value.
+`total_pages` is `total / limit` rounded up, unless given; `has_next` is
+`page < total_pages`, `has_prev` is `page > 1`.
 Cursor: `metadata.pagination = { next_cursor?, prev_cursor?, limit?, total?, has_next, has_prev }`
 where `has_next`/`has_prev` reflect cursor presence, and `limit`/`total` MUST be
-normalized like the offset ones. An absent or null cursor means that there is no such
-page. So does an empty next cursor, the end-of-collection signal of protobuf APIs; an
-empty previous cursor asks for the first page and is present. A cursor given as null or
-empty is sent as it is; an absent one is omitted.
+normalized like the offset ones, or omitted when null. An absent or null cursor means that
+there is no such page. So does an empty next cursor, the end-of-collection signal of
+protobuf APIs; an empty previous cursor asks for the first page and is present. A cursor
+given as null or empty is sent as it is; an absent one is omitted.
 
 ## 10. Key casing
 
 Default output casing is snake_case. Implementations MAY offer camelCase
-output; when enabled it MUST apply to top-level members and pagination keys
-of the envelopes consistently.
+output; when enabled it MUST apply to top-level members, additional fields included,
+and pagination keys of the envelopes consistently.
 
 ## 11. Conformance
 
-An implementation conforms to spec v1 if, for every case in
+An implementation conforms to this version if it does what the sections above require.
+The vectors are necessary, not sufficient: for every case in
 [`vectors/vectors.json`](vectors/vectors.json), given the case `config` and
-`input` it produces exactly the `expected` JSON (deep equality; member
-order irrelevant), and if an error made from each row of `statuses`, with no
-options, gives that row. Vectors run with timestamps and development mode off;
+`input` it MUST produce exactly the `expected` JSON (deep equality; member
+order irrelevant), and an error made from each row of `statuses`, with no
+options, MUST give that row. Vectors run with timestamps and development mode off;
 timestamp behavior is covered by section 2 prose. The reference implementation
 (TypeScript) replays these vectors in its own test suite.
 
@@ -217,10 +229,14 @@ timestamp behavior is covered by section 2 prose. The reference implementation
 
 ## 12. Versioning
 
-The spec follows its own semantic versioning. Additive, backward-compatible
-clarifications bump the minor; any change to required output is a new major. The
-exception is a security fix, which MAY tighten required output in a minor: every
-requirement that a version changes or adds is named in the history below.
+The spec follows its own semantic versioning. A minor MAY add optional members, statuses
+to the registry when IANA registers them, and codes to section 8. It MAY correct a
+requirement that was unsafe or wrong. Any other change to required output is a new major.
+Each change is named in the history below.
+
+So a client MUST ignore members that it does not know, and SHOULD branch on types and
+codes, never on texts. In a later minor an `unknown_*` type can have a name, and a 500 a
+more precise status.
 
 ## 13. History
 
@@ -243,21 +259,25 @@ requirement that a version changes or adds is named in the history below.
   and the type of a problem with its title, MUST be sent whatever `expose` says. Stack
   traces may also be asked for on one response, and have a place in RFC 9457 output.
 - Section 6: a list of issues that was cut MUST end with an `issues_truncated` issue, whose
-  field and message are fixed. The code and the message of a validation error were only in
-  the vectors.
+  field and message are fixed. An issue may have other members. The code and the message of
+  a validation error were only in the vectors.
 - Section 7: an error can have a `type` and its `title`, which MUST NOT change those of the
   envelope, and extension members, which are part of `metadata` there. 1.1 did not say that
   `metadata`, `timestamp`, `retry_after` and casing have no place in RFC 9457 output.
-- Section 8: more codes MUST be mapped, those of certificates among them (1.1 said "TLS cert
-  errors"). Failures without a code MUST be reported with the closest one. A status
-  declared for the client MUST win over the code. The lookup MUST reach at least the fourth
-  nested cause. Hiding the code is allowed.
-- Section 9: cursor `limit` and `total` MUST be normalized; an empty or null next cursor
-  means that there is no next page, and is sent as it is; numeric strings MUST keep their
-  value.
-- Sections 3 and 11: the registry of statuses and the format of the inputs are in the
-  vectors, so that a port needs no source code.
-- Section 12: the exception for security fixes.
+- Section 8: more codes MUST be mapped, those of certificates (1.1 said "TLS cert errors")
+  and of DNS queries among them. Failures without a code MUST be reported with the closest
+  one. A status declared for the client MUST win over the code. The lookup MUST reach at
+  least the fourth nested cause. Hiding the code is allowed.
+- Section 9: cursor `limit` and `total` MUST be normalized, or omitted when null; an empty
+  or null next cursor means that there is no next page, and is sent as it is; numeric
+  strings MUST keep their value.
+- What a port could only learn from the source is now in the text or in the vectors: the
+  registry of statuses, the format of the inputs, the `timestamp` of an error, the empty
+  members that are omitted, the casing of additional fields, how pages are counted, what an
+  extension cannot replace.
+- Section 11: the vectors are necessary, not sufficient.
+- Section 12: what a minor may change, and what a client can rely on. Until 1.1 any change
+  to required output was a new major.
 
 **1.1**: section 9, `page` and `total` MUST be clamped too, not only `limit`.
 

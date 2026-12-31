@@ -118,7 +118,7 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 
 ### Specification 1.2
 
-New and changed requirements are named in [its history](https://github.com/matteo-teodori/http-response-kit/blob/main/spec/SPEC.md#13-history), and each has a conformance vector. A security fix may now tighten required output in a minor version.
+New and changed requirements are named in [its history](https://github.com/matteo-teodori/http-response-kit/blob/main/spec/SPEC.md#13-history). The conformance vectors are 105, where they were 25, and passing them is necessary, not sufficient. A minor version may now correct a requirement that was unsafe or wrong.
 
 ## [2.1.0] - 2026-07-24
 

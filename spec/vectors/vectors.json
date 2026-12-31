@@ -1,6 +1,6 @@
 {
   "spec_version": "1.2",
-  "description": "Conformance vectors for http-response-kit spec v1 (section 11 of SPEC.md describes the format). An implementation conforms if, given each case config+input, it produces exactly `expected` (deep equality), and if an error made from each row of `statuses` gives that row. Timestamps and development mode are off.",
+  "description": "Conformance vectors for the http-response-kit specification. Section 11 of SPEC.md describes the format, and says what else conformance takes. Timestamps and development mode are off.",
   "generated_from": "http-response-kit (TypeScript reference implementation)",
   "statuses": [
     {
@@ -1426,6 +1426,167 @@
       }
     },
     {
+      "name": "error-additional-fields-absent-members",
+      "description": "Core members are protected also when the answer does not have them",
+      "method": "error",
+      "config": {},
+      "input": {
+        "status": 404,
+        "additionalFields": {
+          "timestamp": "forged",
+          "request_id": "forged",
+          "retry_after": 1,
+          "metadata": "x",
+          "hint": "ok"
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 404,
+        "error": {
+          "type": "not_found",
+          "title": "Not Found",
+          "message": "The requested resource could not be found.",
+          "details": "The requested resource could not be found."
+        },
+        "hint": "ok"
+      }
+    },
+    {
+      "name": "error-camel-additional-fields",
+      "description": "Additional fields are top-level members: their names are converted, and protected, too",
+      "method": "error",
+      "config": {
+        "casing": "camel"
+      },
+      "input": {
+        "status": 404,
+        "additionalFields": {
+          "metadata": "x",
+          "request_id": "forged",
+          "trace_id": "t-1"
+        }
+      },
+      "expected": {
+        "success": false,
+        "statusCode": 404,
+        "error": {
+          "type": "not_found",
+          "title": "Not Found",
+          "message": "The requested resource could not be found.",
+          "details": "The requested resource could not be found."
+        },
+        "traceId": "t-1"
+      }
+    },
+    {
+      "name": "error-explicit-message-wins",
+      "description": "An explicit message wins over a custom default one",
+      "method": "error",
+      "config": {
+        "customMessages": {
+          "404": "Nothing to see here."
+        }
+      },
+      "input": {
+        "status": 404,
+        "options": {
+          "message": "User 42 not found"
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 404,
+        "error": {
+          "type": "not_found",
+          "title": "Not Found",
+          "message": "User 42 not found",
+          "details": "The requested resource could not be found."
+        }
+      }
+    },
+    {
+      "name": "error-4xx-hidden",
+      "description": "A hidden 4xx sends its code and nothing else of its own, whatever exposeServerErrors says",
+      "method": "error",
+      "config": {
+        "exposeServerErrors": true
+      },
+      "input": {
+        "status": 403,
+        "options": {
+          "message": "row 42 belongs to bob",
+          "expose": false,
+          "errorCode": "ROW_LOCKED",
+          "metadata": {
+            "owner": "bob"
+          },
+          "extensions": {
+            "row": 42
+          },
+          "validationErrors": [
+            {
+              "field": "owner",
+              "message": "is bob"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 403,
+        "error": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "message": "The server understood the request but refuses to authorize it.",
+          "code": "ROW_LOCKED",
+          "details": "The server understood the request but refuses to authorize it."
+        }
+      }
+    },
+    {
+      "name": "error-expose-server-errors-data",
+      "description": "exposeServerErrors sends the data of a 5xx as well",
+      "method": "error",
+      "config": {
+        "exposeServerErrors": true
+      },
+      "input": {
+        "status": 500,
+        "options": {
+          "message": "import failed",
+          "metadata": {
+            "row": 7
+          },
+          "validationErrors": [
+            {
+              "field": "rows.7",
+              "message": "Duplicate"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "success": false,
+        "status_code": 500,
+        "error": {
+          "type": "internal_server_error",
+          "title": "Internal Server Error",
+          "message": "import failed",
+          "details": "An unexpected error occurred on the server.",
+          "errors": [
+            {
+              "field": "rows.7",
+              "message": "Duplicate"
+            }
+          ]
+        },
+        "metadata": {
+          "row": 7
+        }
+      }
+    },
+    {
       "name": "fromerror-unknown-sanitized",
       "description": "An unrecognized error becomes a sanitized 500",
       "method": "fromError",
@@ -1681,6 +1842,93 @@
           "type": "bad_gateway",
           "title": "Bad Gateway",
           "message": "The server received an invalid response from an upstream server.",
+          "details": "The server received an invalid response from an upstream server."
+        }
+      }
+    },
+    {
+      "name": "fromerror-declared-5xx",
+      "description": "A declared 5xx is hidden, and carries no platform code and no delay of its own",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "pool of 10.0.0.5 exhausted",
+        "systemCode": "ECONNREFUSED",
+        "declaredStatus": 503
+      },
+      "expected": {
+        "success": false,
+        "status_code": 503,
+        "error": {
+          "type": "service_unavailable",
+          "title": "Service Unavailable",
+          "message": "The server is currently unable to handle the request due to temporary overloading or maintenance.",
+          "details": "The server is currently unable to handle the request due to temporary overloading or maintenance."
+        }
+      }
+    },
+    {
+      "name": "fromerror-declared-429",
+      "description": "A declared 4xx shows its text; no delay is made up",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "Slow down",
+        "declaredStatus": 429
+      },
+      "expected": {
+        "success": false,
+        "status_code": 429,
+        "error": {
+          "type": "too_many_requests",
+          "title": "Too Many Requests",
+          "message": "Slow down",
+          "details": "The user has sent too many requests in a given amount of time."
+        }
+      }
+    },
+    {
+      "name": "system-nearest-code",
+      "description": "The code nearest to the error wins",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "connect ETIMEDOUT 10.0.0.9:443",
+        "systemCode": "ETIMEDOUT",
+        "causeMessage": "connect ECONNREFUSED 10.0.0.9:443",
+        "causeSystemCode": "ECONNREFUSED"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 504,
+        "error": {
+          "type": "gateway_timeout",
+          "title": "Gateway Timeout",
+          "message": "The server did not receive a timely response from an upstream server.",
+          "code": "ETIMEDOUT",
+          "details": "The server did not receive a timely response from an upstream server."
+        }
+      }
+    },
+    {
+      "name": "system-unknown-code",
+      "description": "A code that is not in the table does not end the search",
+      "method": "fromError",
+      "config": {},
+      "input": {
+        "errorMessage": "order not saved",
+        "systemCode": "E_ORDER",
+        "causeMessage": "connect ECONNREFUSED 10.0.0.5:80",
+        "causeSystemCode": "ECONNREFUSED"
+      },
+      "expected": {
+        "success": false,
+        "status_code": 502,
+        "error": {
+          "type": "bad_gateway",
+          "title": "Bad Gateway",
+          "message": "The server received an invalid response from an upstream server.",
+          "code": "ECONNREFUSED",
           "details": "The server received an invalid response from an upstream server."
         }
       }
@@ -2090,6 +2338,173 @@
       }
     },
     {
+      "name": "problem-4xx-hidden",
+      "description": "The same in Problem Details, with a custom default message",
+      "method": "problem",
+      "config": {
+        "exposeServerErrors": true,
+        "customMessages": {
+          "403": "Not for you."
+        }
+      },
+      "input": {
+        "status": 403,
+        "options": {
+          "message": "row 42 belongs to bob",
+          "expose": false,
+          "errorCode": "ROW_LOCKED",
+          "extensions": {
+            "row": 42
+          },
+          "validationErrors": [
+            {
+              "field": "owner",
+              "message": "is bob"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Forbidden",
+        "status": 403,
+        "detail": "Not for you.",
+        "code": "ROW_LOCKED"
+      }
+    },
+    {
+      "name": "problem-5xx-domain-code",
+      "description": "The code of a hidden 5xx is sent in Problem Details too",
+      "method": "problem",
+      "config": {},
+      "input": {
+        "status": 502,
+        "options": {
+          "message": "acme-pay answered 401",
+          "errorCode": "PAYMENT_GATEWAY_DOWN"
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Bad Gateway",
+        "status": 502,
+        "detail": "The server received an invalid response from an upstream server.",
+        "code": "PAYMENT_GATEWAY_DOWN"
+      }
+    },
+    {
+      "name": "problem-expose-server-errors-data",
+      "description": "The same in Problem Details",
+      "method": "problem",
+      "config": {
+        "exposeServerErrors": true
+      },
+      "input": {
+        "status": 500,
+        "options": {
+          "message": "import failed",
+          "extensions": {
+            "row": 7
+          },
+          "validationErrors": [
+            {
+              "field": "rows.7",
+              "message": "Duplicate"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Internal Server Error",
+        "status": 500,
+        "detail": "import failed",
+        "errors": [
+          {
+            "field": "rows.7",
+            "message": "Duplicate"
+          }
+        ],
+        "row": 7
+      }
+    },
+    {
+      "name": "problem-extensions-reserved",
+      "description": "No extension replaces a reserved member, of the error or of the response, whose own extensions win over those of the error",
+      "method": "problem",
+      "config": {},
+      "input": {
+        "status": 422,
+        "options": {
+          "message": "Validation failed",
+          "errorCode": "VALIDATION_FAILED",
+          "type": "tag:errors.example.com,2026:validation",
+          "validationErrors": [
+            {
+              "field": "age",
+              "message": "Must be >= 18"
+            }
+          ],
+          "extensions": {
+            "type": "forged",
+            "title": "forged",
+            "instance": "forged",
+            "code": "forged",
+            "errors": "forged",
+            "request_id": "forged",
+            "form": "error",
+            "step": 2
+          }
+        },
+        "problemOptions": {
+          "instance": "/forms/7",
+          "requestId": "req-1",
+          "extensions": {
+            "title": "forged",
+            "code": "forged",
+            "form": "response"
+          }
+        }
+      },
+      "expected": {
+        "type": "tag:errors.example.com,2026:validation",
+        "title": "Unprocessable Entity",
+        "status": 422,
+        "detail": "Validation failed",
+        "instance": "/forms/7",
+        "code": "VALIDATION_FAILED",
+        "errors": [
+          {
+            "field": "age",
+            "message": "Must be >= 18"
+          }
+        ],
+        "request_id": "req-1",
+        "form": "response",
+        "step": 2
+      }
+    },
+    {
+      "name": "problem-type-path",
+      "description": "A type that starts with a slash is sent as it is",
+      "method": "problem",
+      "config": {
+        "problemTypeBase": "https://errors.example.com"
+      },
+      "input": {
+        "status": 403,
+        "options": {
+          "type": "/problems/out-of-credit"
+        }
+      },
+      "expected": {
+        "type": "/problems/out-of-credit",
+        "title": "Forbidden",
+        "status": 403,
+        "detail": "The server understood the request but refuses to authorize it."
+      }
+    },
+    {
       "name": "success-205-no-data",
       "description": "205 omits data",
       "method": "success",
@@ -2162,6 +2577,51 @@
         "metadata": {
           "cache_hit": true
         }
+      }
+    },
+    {
+      "name": "success-camel",
+      "description": "The payload and custom metadata are never converted",
+      "method": "success",
+      "config": {
+        "casing": "camel"
+      },
+      "input": {
+        "data": {
+          "user_id": 1
+        },
+        "metadata": {
+          "cache_hit": true
+        },
+        "requestId": "req-7"
+      },
+      "expected": {
+        "success": true,
+        "statusCode": 200,
+        "requestId": "req-7",
+        "data": {
+          "user_id": 1
+        },
+        "metadata": {
+          "cache_hit": true
+        }
+      }
+    },
+    {
+      "name": "success-empty-members",
+      "description": "Empty data is data; an empty message, metadata or request id is absent",
+      "method": "success",
+      "config": {},
+      "input": {
+        "data": [],
+        "message": "",
+        "metadata": {},
+        "requestId": ""
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": []
       }
     },
     {
@@ -2322,6 +2782,33 @@
       }
     },
     {
+      "name": "paginated-beyond-last-page",
+      "description": "A page after the last one keeps its number",
+      "method": "paginated",
+      "config": {},
+      "input": {
+        "data": [],
+        "page": 9,
+        "limit": 10,
+        "total": 5
+      },
+      "expected": {
+        "success": true,
+        "status_code": 200,
+        "data": [],
+        "metadata": {
+          "pagination": {
+            "page": 9,
+            "limit": 10,
+            "total": 5,
+            "total_pages": 1,
+            "has_next": false,
+            "has_prev": true
+          }
+        }
+      }
+    },
+    {
       "name": "paginated-cursor-empty-next",
       "description": "An empty next cursor means that there is no next page",
       "method": "paginatedCursor",
@@ -2363,6 +2850,35 @@
             "next_cursor": null,
             "has_next": false,
             "has_prev": false
+          }
+        }
+      }
+    },
+    {
+      "name": "paginated-cursor-previous-null",
+      "description": "A null previous cursor is no page; a number nobody knows is left out",
+      "method": "paginatedCursor",
+      "config": {
+        "casing": "camel"
+      },
+      "input": {
+        "data": [],
+        "nextCursor": "n",
+        "prevCursor": null,
+        "limit": "20.9",
+        "total": null
+      },
+      "expected": {
+        "success": true,
+        "statusCode": 200,
+        "data": [],
+        "metadata": {
+          "pagination": {
+            "hasNext": true,
+            "hasPrev": false,
+            "nextCursor": "n",
+            "prevCursor": null,
+            "limit": 20
           }
         }
       }

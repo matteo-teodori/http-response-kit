@@ -706,9 +706,9 @@ shows the complete reference. Key entry points:
 ## Specification & conformance (multi-language)
 
 The wire format and semantics are defined in a language-agnostic, versioned
-specification: [`spec/SPEC.md`](spec/SPEC.md) (spec v1.2). Implementations in
-any language can claim conformance by replaying the golden
-[test vectors](spec/vectors/vectors.json) — 87 cases and the registry of statuses,
+specification: [`spec/SPEC.md`](spec/SPEC.md) (spec v1.2). An implementation in any
+language conforms when it does what the specification says and passes its
+[test vectors](spec/vectors/vectors.json): 105 cases and the registry of statuses,
 covering the envelopes, exposure/sanitization rules, RFC 9457 output, system-error
 mapping, pagination and casing. This TypeScript library is the reference implementation
 and replays the vectors in its own test suite (`tests/conformance.test.ts`).
