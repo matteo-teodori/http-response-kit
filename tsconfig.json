@@ -1,47 +1,28 @@
 {
     "compilerOptions": {
-        "ignoreDeprecations": "6.0",
-        "types": [
-            "node"
-        ],
         "target": "ES2022",
+        "lib": ["ES2022"],
         "module": "ESNext",
-        "lib": [
-            "ES2022"
-        ],
-        "declaration": true,
-        "declarationMap": true,
+        "moduleResolution": "bundler",
+        "types": ["node"],
         "strict": true,
-        "noImplicitAny": true,
-        "strictNullChecks": true,
-        "noImplicitThis": true,
-        "alwaysStrict": true,
         "noUnusedLocals": true,
         "noUnusedParameters": true,
         "noUncheckedIndexedAccess": true,
         "exactOptionalPropertyTypes": true,
         "noImplicitReturns": true,
         "noFallthroughCasesInSwitch": true,
-        "moduleResolution": "bundler",
+        "skipLibCheck": true,
+        // The package under its own name, as the documentation imports it.
         "paths": {
             "http-response-kit": ["./src/index.ts"],
             "http-response-kit/schemas": ["./src/schemas/index.ts"],
             "http-response-kit/context": ["./src/context.ts"],
             "http-response-kit/*": ["./src/adapters/*.ts"]
         },
-        "esModuleInterop": true,
-        "skipLibCheck": true,
-        "forceConsistentCasingInFileNames": true,
-        "outDir": "./dist"
+        // For the declarations, which rolldown.config.mts bundles.
+        "declaration": true,
+        "stripInternal": true
     },
-    "include": [
-        "src/**/*",
-        "tests/**/*",
-        "tsup.config.ts",
-        "vitest.config.mts"
-    ],
-    "exclude": [
-        "node_modules",
-        "dist"
-    ]
+    "include": ["src/**/*", "tests/**/*", "*.config.mts"]
 }

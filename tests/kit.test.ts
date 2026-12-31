@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { build } from 'esbuild';
 import { join } from 'node:path';
+import { build } from 'rolldown';
 import { HttpErrorDefinitions, HttpInfoDefinitions, HttpRedirectDefinitions, HttpSuccessDefinitions } from '../src';
 import { createResponseKit } from '../src/kit';
 import { HttpError } from '../src/errors/HttpError';
@@ -175,11 +175,11 @@ describe('development mode, when it is not configured', () => {
     });
 
     it('is not decided by a bundler', async () => {
-        // On its default platform esbuild replaces `process.env.NODE_ENV` with "development".
-        const bundle = await build({
-            entryPoints: [join(__dirname, '../src/kit.ts')], bundle: true, write: false, format: 'iife', globalName: 'bundled',
+        // On its default platform rolldown, like esbuild, replaces `process.env.NODE_ENV` with "development".
+        const { output: [bundle] } = await build({
+            input: join(__dirname, '../src/kit.ts'), write: false, output: { format: 'iife', name: 'bundled' },
         });
-        const { create } = new Function(`${bundle.outputFiles[0]!.text}; return { create: bundled.createResponseKit };`)() as { create: typeof createResponseKit };
+        const { create } = new Function(`${bundle.code}; return { create: bundled.createResponseKit };`)() as { create: typeof createResponseKit };
         expect(stack(create())).toBeUndefined();
     });
 });

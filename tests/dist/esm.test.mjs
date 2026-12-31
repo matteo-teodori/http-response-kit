@@ -4,7 +4,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert';
-import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+import { build } from 'rolldown';
 import { HttpError, createResponseKit } from '../../dist/index.mjs';
 import { errorHandler } from '../../dist/express.mjs';
 
@@ -28,10 +29,13 @@ test('ESM: isHttpError brand works', () => {
 });
 
 test('ESM: a bundle of HttpError alone does not carry the adapters', async () => {
-    const { outputFiles } = await build({
-        stdin: { contents: `export { HttpError } from '../../dist/index.mjs';`, resolveDir: import.meta.dirname },
-        bundle: true, format: 'esm', write: false,
-    });
-    assert.match(outputFiles[0].text, /class _?HttpError/);
-    assert.doesNotMatch(outputFiles[0].text, /instancePath/); // a word of the Fastify adapter
+    const library = fileURLToPath(new URL('../../dist/index.mjs', import.meta.url));
+    const app = {
+        name: 'app',
+        resolveId: (id) => (id === 'app' ? id : undefined),
+        load: (id) => (id === 'app' ? `export { HttpError } from ${JSON.stringify(library)};` : undefined),
+    };
+    const { output } = await build({ input: 'app', plugins: [app], platform: 'node', write: false });
+    assert.match(output[0].code, /class HttpError/);
+    assert.doesNotMatch(output[0].code, /instancePath/); // a word of the Fastify adapter
 });

@@ -15,9 +15,8 @@ import { limitIssues } from './validation';
  * Cross-realm brand used to recognize `HttpError` instances WITHOUT `instanceof`.
  *
  * `instanceof` compares class identity, which breaks whenever two copies of this
- * class coexist — e.g. the CommonJS build inlines the class into every entry
- * point (tsup cannot code-split CJS), or an ESM app dynamically `require()`s the
- * CJS build, or two versions of the package end up in the dependency tree.
+ * class coexist — e.g. an ESM app `require()`s the CJS build, or two versions of
+ * the package end up in the dependency tree.
  * `Symbol.for()` returns the same symbol across every copy and realm, so a plain
  * property check works everywhere. See `isHttpError`.
  */
@@ -690,9 +689,8 @@ export class HttpError extends Error {
      * Check if a value is an `HttpError`.
      *
      * Uses a `Symbol.for()` brand instead of `instanceof`, so it stays correct
-     * across module realms and duplicate copies of the class: CommonJS builds
-     * (where the class is inlined into every entry point), ESM↔CJS interop, and
-     * multiple package versions in the dependency tree all resolve correctly.
+     * across module realms and duplicate copies of the class: ESM↔CJS interop
+     * and multiple package versions in the dependency tree both resolve correctly.
      */
     static isHttpError(error: unknown): error is HttpError {
         return (
