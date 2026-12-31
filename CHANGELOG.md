@@ -42,6 +42,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 | Fastify: `@fastify/response-validation` refuses an answer of yours, or you attach the issues, as `validation`, to an error that has no 4xx status | 422 | 500 |
 | Hono: a redirect that is thrown, `new HTTPException(302, { res: c.redirect('/login') })` | 500 | the redirect |
 | Koa: a bare 404 or 405, with the new not-found handler | plain text | the same, in the contract |
+| Koa 2: a `responseTransformer` returns `null` for an error | 204 | its own |
 
 The text of an error that declares itself a 4xx, or that the framework made, is sent as well: `createError(404, 'No row in users')` was a generic 500. That of a failed system call is not, because it names your paths: for a missing file `koa-send` throws a 404 with such a text. An error that has only a `status` is still a 500, because it can be the answer that an upstream gave to you: see [which statuses reach the client](https://github.com/matteo-teodori/http-response-kit#which-statuses-reach-the-client).
 

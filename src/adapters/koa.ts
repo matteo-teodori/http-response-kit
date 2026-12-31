@@ -78,7 +78,8 @@ export function koaErrorHandler(options: AdapterOptions = {}) {
 
             ctx.respond = true; // a handler that took over the raw response did not answer
             ctx.status = payload.status;
-            ctx.body = payload.body;
+            // The text, for the `null` that a transformer can return: of the value itself Koa makes a 204.
+            ctx.body = payload.body ?? 'null';
             // After the body: given an object, Koa 2 sets the type to application/json again.
             ctx.set('Content-Type', payload.contentType);
             for (const [name, value] of Object.entries(payload.headers)) {

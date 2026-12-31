@@ -274,6 +274,7 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
         const ours = { success: false, status_code: 403, error: { message: 'Admins only' } };
         expect(await answer((r) => ({ ...r, tenant: 7n }))).toMatchObject([403, { ...ours, tenant: '7' }]);
         expect(await answer((r) => ({ ...r, error: cycle }))).toMatchObject([403, ours]);
+        expect(await answer(() => null)).toEqual([403, null]); // of which Koa by itself makes a 204
     });
 
     it('limits the validation issues, but not those of an error with its own limit', async () => {
