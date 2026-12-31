@@ -20,7 +20,8 @@ every version in `engines`.
 - `express4`, `koa2` and `hono4` are the older majors that the adapters support, `typescript5` the oldest TypeScript that [SUPPORT.md](SUPPORT.md) promises. Dependabot does not update such aliases: a job of CI tries the newest version of the first three. `typescript5` never moves.
 - Public API changes require tests and a CHANGELOG entry, and must respect [SemVer](https://semver.org/).
 - Security-sensitive behavior (message exposure, stack traces, metadata) must be **safe by default**; anything that widens exposure must be opt-in.
-- Keep the standard envelope and the RFC 9457 output consistent with the documented schemas in `src/schemas`.
+- Keep the standard envelope and the RFC 9457 output consistent with the documented schemas in `src/schemas`, the specification and its vectors.
+- The README, the skill and the TSDoc say the same things. Their TypeScript blocks are compiled by the tests.
 - One logical change per pull request. Describe **why**, not only what. CI must be green.
 
 ## Maintenance

@@ -13,10 +13,10 @@ version `MAJOR.MINOR.PATCH`:
 
 - **PATCH** — bug fixes only; no observable contract change. The one exception is
   a security fix, which may hide what a response was leaking.
-- **MINOR** — new, backward-compatible functionality. Existing code keeps working. An
-  answer that was wrong may become right: the changelog names every status, member and
-  header that changes.
-- **MAJOR** — a breaking change to the public API or the wire format.
+- **MINOR** — new functionality, and corrections. Code that follows the documentation
+  keeps working, but an answer that was wrong may become right: the changelog names
+  every status, member and header that changes.
+- **MAJOR** — any other breaking change to the public API or the wire format.
 
 The **public API** is everything exported from `http-response-kit` and its
 documented subpaths (`/express`, `/fastify`, `/koa`, `/hono`, `/schemas`,
@@ -25,8 +25,7 @@ the contract.
 
 The **wire format** (the JSON shapes of success/error/problem responses) is
 additionally governed by the language-agnostic [specification](spec/SPEC.md),
-which carries its own version. A change that alters required output is a new
-spec major, except a security fix, which may tighten it in a minor.
+which carries its own version and names each requirement that a version changes.
 
 ## Stability commitments
 
@@ -35,18 +34,19 @@ spec major, except a security fix, which may tighten it in a minor.
 - **Deprecation before removal.** A feature is deprecated (in code via JSDoc
   `@deprecated`, in the CHANGELOG, and in a minor release) for **at least one
   minor release and 6 months** before it can be removed in a major.
-- **Migration guides.** Every major ships with a migration guide in the README
-  and CHANGELOG.
-- **Security fixes** are backported to the latest minor of the current major.
+- **Migration guides.** Every major ships with a migration guide in the CHANGELOG.
+- **Security fixes** go into the latest minor of the current major, and only there: an
+  application held on an older one (`~2.1.0`) does not get them.
 
 ## Supported runtimes
 
-- **Node.js:** the versions listed in `engines` (currently `>= 20`). CI runs every
-  major from the oldest supported one to the active LTS. Dropping a Node major is a
-  breaking change. **Node 20** reached end-of-life on 2026-04-30: it is deprecated as
-  of 2.2.0, and still tested in every 2.x. Our tools no longer run there, so what is
-  tested on it is the package that a newer Node has built: every conformance vector,
-  and a real server for each framework that still supports it.
+- **Node.js:** the versions listed in `engines` (currently `>= 20`). CI runs every LTS
+  line from the oldest supported one to the active one, and the newest version. Dropping
+  a Node major is a breaking change. **Node 20** reached end-of-life on 2026-04-30 and is
+  deprecated as of 2.2.0: every 2.x runs on it, and is tested on it for as long as that
+  is possible. Our tools no longer run there, so what is tested is the package that a
+  newer Node has built: every conformance vector, and a real server for each framework
+  that still supports it.
 - **Frameworks:** the adapters are tested against Express 4 and 5, Fastify 5, Koa 2
   and 3, Hono 4 (from 4.8) and 5.
 - **TypeScript:** 5.0 and later read the published declarations, in every module
