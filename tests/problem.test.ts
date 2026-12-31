@@ -60,24 +60,30 @@ describe('RFC 9457 Problem Details', () => {
         const outOfCredit = new HttpError(403, {
             message: 'Your balance is 30, but that costs 50.',
             type: 'out-of-credit',
+            title: 'You do not have enough credit.',
             extensions: { balance: 30, accounts: ['/account/1'] },
         });
 
         it('a name is joined to the base, and identifies nothing without one', () => {
             expect(outOfCredit.toProblemDetails({ typeBase })).toEqual({
                 type: 'https://example.com/probs/out-of-credit',
-                title: 'Forbidden',
+                title: 'You do not have enough credit.',
                 status: 403,
                 detail: 'Your balance is 30, but that costs 50.',
                 balance: 30,
                 accounts: ['/account/1'],
             });
-            expect(outOfCredit.toProblemDetails().type).toBe('about:blank');
+            expect(outOfCredit.toProblemDetails()).toMatchObject({ type: 'about:blank', title: 'Forbidden' });
         });
 
         it.each(['https://other.io/p', 'urn:problem:x', '/probs/x'])('the URI %s is sent as it is', (type) => {
             expect(new HttpError(403, { type }).toProblemDetails({ typeBase }).type).toBe(type);
             expect(new HttpError(403, { type }).toProblemDetails().type).toBe(type);
+        });
+
+        it('without one, a title says nothing: that of the status is sent', () => {
+            expect(new HttpError(403, { title: 'Mine' }).toProblemDetails({ typeBase }).title).toBe('Forbidden');
+            expect(new HttpError(403, { type: 'mine' }).toProblemDetails({ typeBase }).title).toBe('Forbidden');
         });
 
         it('those of one response are added to those of the error, and win', () => {
@@ -105,10 +111,10 @@ describe('RFC 9457 Problem Details', () => {
         });
 
         it('the standard envelope shows them inside metadata, and keeps the type of the status', () => {
-            const err = new HttpError(403, { type: 'out-of-credit', extensions: { balance: 30, a: 1 }, metadata: { a: 2 } });
+            const err = new HttpError(403, { type: 'out-of-credit', title: 'Mine', extensions: { balance: 30, a: 1 }, metadata: { a: 2 } });
             const body = createResponseKit({ problemTypeBase: typeBase }).error(err);
             expect(body.metadata).toEqual({ balance: 30, a: 2 });
-            expect(body.error.type).toBe('forbidden');
+            expect(body.error).toMatchObject({ type: 'forbidden', title: 'Forbidden' });
         });
     });
 

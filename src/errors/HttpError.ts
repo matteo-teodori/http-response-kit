@@ -248,6 +248,9 @@ export class HttpError extends Error {
     /** RFC 9457 `type` given to this error (the `type` option), as opposed to `type`, that of its status */
     readonly problemType: string | undefined;
 
+    /** RFC 9457 `title` of that type (the `title` option), as opposed to `title`, that of the status */
+    readonly problemTitle: string | undefined;
+
     /** RFC 9457 extension members */
     readonly extensions: Record<string, unknown> | undefined;
 
@@ -292,6 +295,7 @@ export class HttpError extends Error {
         this.headers = headers;
         this.instance = options.instance;
         this.problemType = options.type;
+        this.problemTitle = options.title;
         this.extensions = options.extensions;
 
         // Native ES2022 error cause + typed accessor. The accessor promises an Error,
@@ -370,9 +374,12 @@ export class HttpError extends Error {
      */
     toProblemDetails(options: ProblemOptions = {}): ProblemDetails {
         const exposed = options.expose ?? this.expose;
+        const type = problemTypeUri(this.problemType ?? this.type, options.typeBase);
+        // A title belongs to a type. That of `about:blank`, and of a status, is the name of the status.
+        const hasOwnType = this.problemType !== undefined && type !== 'about:blank';
         const problem: ProblemDetails = {
-            type: problemTypeUri(this.problemType ?? this.type, options.typeBase),
-            title: this.title,
+            type,
+            title: (hasOwnType ? this.problemTitle : undefined) ?? this.title,
             status: this.code,
             detail: exposed ? this.message : this.details,
         };

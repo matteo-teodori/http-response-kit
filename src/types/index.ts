@@ -89,6 +89,12 @@ export interface HttpErrorOptions {
      */
     type?: string | undefined;
     /**
+     * RFC 9457 `title` of that `type`: what it means in a few words, the same at every
+     * occurrence. Only sent together with it. Without a type, and in the standard envelope,
+     * the title is that of the status.
+     */
+    title?: string | undefined;
+    /**
      * RFC 9457 extension members: data for the client, such as `{ balance: 30 }`. Sent
      * when the error is exposed, as members of the problem in Problem Details and as
      * part of `metadata` in the standard envelope.
@@ -425,7 +431,7 @@ export interface CatalogEntry {
     status: number;
     /** Default client-facing message */
     message?: string | undefined;
-    /** @deprecated It never had an effect: `title` is that of the status. */
+    /** RFC 9457 `title` of the `type` below. Problem Details only, and only together with it */
     title?: string | undefined;
     /** Whether the message is exposable (defaults to status < 500) */
     expose?: boolean | undefined;

@@ -82,14 +82,14 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 
 - `cause` in `HttpErrorOptions` is `unknown`: code that reads `options.cause.message` must narrow it first.
 - The entries of `HttpErrorDefinitions` and of the other tables are frozen. Assigning to one does not compile, and throws a `TypeError`. To send no hint, use `retryAfter: null`.
-- `HttpError` has the new members `status`, `statusCode`, `problemType`, `extensions` and `maxValidationErrors`. A subclass that uses one of these names for something else, or for a getter, does not compile. A `get statusCode() { return this.code; }` can be deleted.
+- `HttpError` has the new members `status`, `statusCode`, `problemType`, `problemTitle`, `extensions` and `maxValidationErrors`. A subclass that uses one of these names for something else, or for a getter, does not compile. A `get statusCode() { return this.code; }` can be deleted.
 - An impossible status throws a `RangeError`: in `success()` when it is not an integer between 100 and 599, and in `createErrorCatalog()` instead of inside a request.
 - `mapSystemError()` gives `undefined` for an `HttpError`. `configure()` ignores members that are `undefined`; they used to reset the setting.
 - `metadataSanitizer` gets a copy of what JSON shows, not your own objects: an entity is what its `toJSON()` gives, a date is a string, and what the hook deletes stays in the logs. Only a member with a cycle in it, such as a whole `req`, still holds your instances.
 
 ### Added
 
-- **`type` and `extensions` on `HttpError` and on catalog entries** (RFC 9457): a problem type of its own, and data for the client, that also pass through an adapter. `kit.error()` shows the extensions inside `metadata`. The `metadataSanitizer` runs on them in both formats.
+- **`type`, its `title`, and `extensions` on `HttpError` and on catalog entries** (RFC 9457): a problem type of its own, and data for the client, that also pass through an adapter. The `title` of a catalog entry, ignored until now, is sent when the entry has a `type`. `kit.error()` shows the extensions inside `metadata`. The `metadataSanitizer` runs on them in both formats.
 - **`status` and `statusCode` on `HttpError`**, which frameworks, `http-errors` and error trackers read: where our handler is not in charge, a 404 is no longer a 500, nor an incident.
 - **`koaNotFoundHandler()` and `honoNotFoundHandler()`**, also through `createApi()`.
 - **`retryAfter: null`**: no hint, also in `tooManyRequests()` and `serviceUnavailable()`.
@@ -114,7 +114,7 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 ### Deprecated
 
 - **Node 20**, which reached end-of-life in April 2026. Every 2.x still runs on it.
-- `CatalogEntry.title` and `ErrorResponseConfig.instance`: they never had an effect.
+- `ErrorResponseConfig.instance`: it never had an effect.
 
 ### Specification 1.2
 

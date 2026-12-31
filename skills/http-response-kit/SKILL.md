@@ -137,7 +137,7 @@ export const api = createResponseKit({
 ```
 
 Adapters then emit `application/problem+json` automatically. `metadata` is not part of
-that format: give data for the client as `extensions`, and a type of its own as `type`,
+that format: give data for the client as `extensions`, and a type of its own as `type` with its `title`,
 on the error or in its catalog entry. For one-off problem bodies use
 `api.problem(err, { instance, requestId })` and set the content type to
 `PROBLEM_CONTENT_TYPE`.

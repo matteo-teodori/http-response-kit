@@ -45,10 +45,10 @@ describe('createErrorCatalog', () => {
     });
 
     it('should carry a problem type and extensions, which a call can replace', () => {
-        const { OUT_OF_CREDIT } = createErrorCatalog({ OUT_OF_CREDIT: { status: 403, type: 'out-of-credit', extensions: { balance: 0 } } });
+        const { OUT_OF_CREDIT } = createErrorCatalog({ OUT_OF_CREDIT: { status: 403, type: 'out-of-credit', title: 'No credit', extensions: { balance: 0 } } });
         const typeBase = 'https://err.io';
-        expect(OUT_OF_CREDIT().toProblemDetails({ typeBase })).toMatchObject({ type: 'https://err.io/out-of-credit', code: 'OUT_OF_CREDIT', balance: 0 });
-        expect(OUT_OF_CREDIT('x', { extensions: { balance: 30 } }).toProblemDetails()).toMatchObject({ detail: 'x', balance: 30 });
+        expect(OUT_OF_CREDIT().toProblemDetails({ typeBase })).toMatchObject({ type: 'https://err.io/out-of-credit', title: 'No credit', code: 'OUT_OF_CREDIT', balance: 0 });
+        expect(OUT_OF_CREDIT('x', { title: 'None', extensions: { balance: 30 } }).toProblemDetails({ typeBase })).toMatchObject({ title: 'None', detail: 'x', balance: 30 });
     });
 
     it('should honor a message given in the options', () => {

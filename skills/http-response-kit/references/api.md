@@ -45,10 +45,11 @@ adapters separately. `BoundApi`/`BoundAdapterOptions` are exported types.
 
 Constructor: `new HttpError(status, options)` with options:
 `message, metadata, cause, retryAfter, expose, errorCode, validationErrors, maxValidationErrors,
-headers, instance, type, extensions`. The status is in `err.code`, `err.status` and `err.statusCode`.
+headers, instance, type, title, extensions`. The status is in `err.code`, `err.status` and `err.statusCode`.
 
 - `retryAfter`: seconds (rounded up) or a `Date`; 429 and 503 default to 60, `null` sends no hint.
-- `type` + `extensions`: RFC 9457 type (a URI, or a name joined to `problemTypeBase`) and members.
+- `type` + `title` + `extensions`: RFC 9457 type (a URI, or a name joined to `problemTypeBase`), what it means
+  in a few words, and members.
   `error()` shows `extensions` inside `metadata`.
 
 - Factories for every 4xx/5xx: `HttpError.badRequest/unauthorized/forbidden/notFound/conflict/unprocessableEntity/tooManyRequests(msg, retryAfter?)/internalServerError/badGateway/serviceUnavailable(msg, retryAfter?)/gatewayTimeout/...`

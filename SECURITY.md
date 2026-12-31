@@ -23,6 +23,6 @@ You can expect an acknowledgement within 72 hours and a coordinated disclosure t
 
 What it leaves to you:
 
-- `errorCode`, `headers`, `instance` and what you add to a single response are always sent. So is the syscall code of a system error (`ECONNREFUSED`), unless you set `hideSystemErrorCodes: true`: do so where users choose the URLs that your server fetches.
+- `errorCode`, `headers`, `instance`, the `type` of a problem with its `title`, and what you add to a single response are always sent. So is the syscall code of a system error (`ECONNREFUSED`), unless you set `hideSystemErrorCodes: true`: do so where users choose the URLs that your server fetches.
 - `HttpError.fromError(err, 4xx)` exposes the original text, and `JSON.stringify(err)` contains it, with the metadata.
 - An error onto which your code copies the JSON of another service says what that service wrote, `expose` included. Wrap it: `new HttpError(502, { cause: err })`.

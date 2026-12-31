@@ -90,8 +90,8 @@ Every error has an `expose` property: default `true` for 4xx, `false` for 5xx.
   `metadata`, validation issues (section 6) and the extension members of the error
   (section 7) MUST be omitted. The original message MUST remain available to the
   server for logging.
-- `error.code` is written for the client: it MUST be sent whatever `expose` says. The
-  one exception is in section 8.
+- `error.code`, and the type and the title given to an error (section 7), are written for
+  the client: they MUST be sent whatever `expose` says. The one exception is in section 8.
 - Stack traces and cause chains MUST only be serialized in development mode or when
   the caller asks for them on one response, in dedicated members (`error.stack`,
   `error.causes`; `stack`, `causes` in RFC 9457 output). They contain the original
@@ -130,15 +130,16 @@ Implementations MUST be able to emit RFC 9457 bodies with
   `<configured base URI>/<name>`, where the name is the one given to the error or
   its `error.type`, and a slash that ends the base is not doubled; without a base URI,
   `about:blank`;
-- `title`, `status`: as in section 3; `detail`: the exposure-checked message;
+- `title`: the one given to the error for its type, when that type is sent; otherwise that
+  of section 3. `status`: as in section 3. `detail`: the exposure-checked message;
 - extensions: `code`, `errors`, `request_id`, plus arbitrary members, of the error
   or of the single response, that MUST NOT override reserved ones;
 - `metadata`, `timestamp` and `retry_after` are not part of this output: the delay
   travels in the `Retry-After` header. Section 10 (casing) does not apply to it.
 
-A type given to an error MUST NOT change `error.type` in the standard envelope. There
-the extension members of the error are part of `metadata`; on a conflict `metadata`
-wins.
+A type and a title given to an error MUST NOT change those of the standard envelope.
+There the extension members of the error are part of `metadata`; on a conflict
+`metadata` wins.
 
 ## 8. System / socket error mapping
 
@@ -207,7 +208,7 @@ timestamp behavior is covered by section 2 prose. The reference implementation
 
 | Method | Input |
 |---|---|
-| `error`, `problem` | An error, from `status` and `options` (`message`, `expose`, `errorCode`, `retryAfter`, where null is "no hint" and a string is an HTTP-date, `metadata`, `validationErrors`, `type`, `extensions`), or from `validation` (a list of issues), or from `catalog` (its only entry). With it `requestId` and `additionalFields` for `error`, or `problemOptions` (`instance`, `requestId`, `extensions`) for `problem`. |
+| `error`, `problem` | An error, from `status` and `options` (`message`, `expose`, `errorCode`, `retryAfter`, where null is "no hint" and a string is an HTTP-date, `metadata`, `validationErrors`, `type`, `title`, `extensions`), or from `validation` (a list of issues), or from `catalog` (its only entry). With it `requestId` and `additionalFields` for `error`, or `problemOptions` (`instance`, `requestId`, `extensions`) for `problem`. |
 | `fromError`, `problem` | A native error with the message `errorMessage` and the platform code `systemCode`; with `declaredStatus`, one that declares this status for the client; with `causeMessage` and `causeSystemCode`, one that has another native error as its cause, or `causeDepth` levels down. With `timeout`, the error that the platform gives when a timeout cancels a call. |
 | `success` | `data`, `message`, `statusCode`, `metadata`, `requestId` |
 | `paginated` | `data`, `page`, `limit`, `total` |
@@ -237,15 +238,15 @@ requirement that a version changes or adds is named in the history below.
   a date MUST be in the header only. "No hint" exists.
 - Section 3: a 4xx or 5xx that is not in the registry MUST keep its number, with the texts
   given there.
-- Section 4: exposing every 5xx by configuration MUST apply to both formats. `error.code`
-  MUST be sent whatever `expose` says. Stack traces may also be asked for on one response,
-  and have a place in RFC 9457 output.
+- Section 4: exposing every 5xx by configuration MUST apply to both formats. `error.code`,
+  and the type of a problem with its title, MUST be sent whatever `expose` says. Stack
+  traces may also be asked for on one response, and have a place in RFC 9457 output.
 - Section 6: a list of issues that was cut MUST end with an `issues_truncated` issue, whose
   field and message are fixed. The code and the message of a validation error were only in
   the vectors.
-- Section 7: an error can have a `type`, which MUST NOT change `error.type`, and extension
-  members, which are part of `metadata` in the envelope. 1.1 did not say that `metadata`,
-  `timestamp`, `retry_after` and casing have no place in RFC 9457 output.
+- Section 7: an error can have a `type` and its `title`, which MUST NOT change those of the
+  envelope, and extension members, which are part of `metadata` there. 1.1 did not say that
+  `metadata`, `timestamp`, `retry_after` and casing have no place in RFC 9457 output.
 - Section 8: more codes MUST be mapped, those of certificates among them (1.1 said "TLS cert
   errors"). Failures without a code MUST be reported with the closest one. A status
   declared for the client MUST win over the code. The lookup MUST reach at least the fourth

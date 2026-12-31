@@ -1985,6 +1985,67 @@
       }
     },
     {
+      "name": "problem-type-title",
+      "description": "A type of its own can have its own title",
+      "method": "problem",
+      "config": {
+        "problemTypeBase": "https://errors.example.com"
+      },
+      "input": {
+        "status": 403,
+        "options": {
+          "message": "Your balance is 30, but that costs 50.",
+          "type": "out-of-credit",
+          "title": "You do not have enough credit."
+        }
+      },
+      "expected": {
+        "type": "https://errors.example.com/out-of-credit",
+        "title": "You do not have enough credit.",
+        "status": 403,
+        "detail": "Your balance is 30, but that costs 50."
+      }
+    },
+    {
+      "name": "problem-type-title-without-base",
+      "description": "about:blank has the title of the status",
+      "method": "problem",
+      "config": {},
+      "input": {
+        "status": 403,
+        "options": {
+          "type": "out-of-credit",
+          "title": "You do not have enough credit."
+        }
+      },
+      "expected": {
+        "type": "about:blank",
+        "title": "Forbidden",
+        "status": 403,
+        "detail": "The server understood the request but refuses to authorize it."
+      }
+    },
+    {
+      "name": "problem-type-not-exposed",
+      "description": "The type and its title are written for the client, also when the error is hidden",
+      "method": "problem",
+      "config": {},
+      "input": {
+        "status": 503,
+        "options": {
+          "message": "replica 2 of db-7 is gone",
+          "type": "https://errors.example.com/maintenance",
+          "title": "We are working on it."
+        }
+      },
+      "expected": {
+        "type": "https://errors.example.com/maintenance",
+        "title": "We are working on it.",
+        "status": 503,
+        "detail": "The server is currently unable to handle the request due to temporary overloading or maintenance."
+      }
+    },
+    {
       "name": "problem-extensions-not-exposed",
       "description": "Extension members of a hidden error are omitted, those of the response are not",
       "method": "problem",

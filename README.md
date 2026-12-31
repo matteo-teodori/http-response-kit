@@ -88,8 +88,8 @@ or when you pass `includeStack: true`. Leave `isDevelopment` out rather than wri
 expression with `true`, in production too.
 
 `expose` is about the text and the data of an error. What you write for the client is sent
-anyway: `errorCode`, `headers`, `instance`, and the `extensions` or `additionalFields` of a
-single response. Three places need your attention:
+anyway: `errorCode`, `headers`, `instance`, the `type` of a problem with its `title`, and the
+`extensions` or `additionalFields` of a single response. Three places need your attention:
 
 - **`HttpError.fromError(err, 400)` exposes the original text**, because the status is a
   4xx. Use it only for errors whose text you know; otherwise throw your own error, with
@@ -150,11 +150,12 @@ reach clients through the adapters too:
 ```typescript
 throw new HttpError(403, {
   message: 'Your balance is 30, but that costs 50.',
-  type: 'out-of-credit',         // a URI, or a name joined to `problemTypeBase`
-  extensions: { balance: 30 },   // members of the problem
+  type: 'out-of-credit',                    // a URI, or a name joined to `problemTypeBase`
+  title: 'You do not have enough credit.',  // what the type means, the same every time
+  extensions: { balance: 30 },              // members of the problem
 });
-// { type: 'https://errors.example.com/out-of-credit', title: 'Forbidden', status: 403,
-//   detail: 'Your balance is 30, but that costs 50.', balance: 30 }
+// { type: 'https://errors.example.com/out-of-credit', title: 'You do not have enough credit.',
+//   status: 403, detail: 'Your balance is 30, but that costs 50.', balance: 30 }
 ```
 
 `kit.error()` shows `extensions` inside `metadata`, so the same error carries the same
@@ -649,7 +650,7 @@ The same error does not carry the same things in the two formats:
 |---|---|---|
 | `metadata`, `timestamp`, `retry_after` in the body | yes | no (the delay is in the `Retry-After` header) |
 | `extensions` | inside `metadata` | as members of the problem |
-| `type` given to the error, `instance` | no | yes |
+| `type` and `title` given to the error, `instance` | no | yes |
 | `code`, validation issues, stack in development mode | yes | yes |
 | `responseTransformer` | runs | does not run |
 | `casing: 'camel'` | `requestId` | `request_id`: member names follow the RFC |
@@ -707,7 +708,7 @@ shows the complete reference. Key entry points:
 The wire format and semantics are defined in a language-agnostic, versioned
 specification: [`spec/SPEC.md`](spec/SPEC.md) (spec v1.2). Implementations in
 any language can claim conformance by replaying the golden
-[test vectors](spec/vectors/vectors.json) — 84 cases and the registry of statuses,
+[test vectors](spec/vectors/vectors.json) — 87 cases and the registry of statuses,
 covering the envelopes, exposure/sanitization rules, RFC 9457 output, system-error
 mapping, pagination and casing. This TypeScript library is the reference implementation
 and replays the vectors in its own test suite (`tests/conformance.test.ts`).

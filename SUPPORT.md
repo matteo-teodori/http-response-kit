@@ -64,7 +64,7 @@ No 3.0 is planned. If a reason for one ever comes, these changes wait for it:
 - `err.toJSON()` gives the view that is safe for clients.
 - 413 and 422 take their RFC 9110 names, Content Too Large and Unprocessable Content.
 - `success()` refuses statuses that are not successes.
-- Node 20, `CatalogEntry.title` and `ErrorResponseConfig.instance` are removed.
+- Node 20 and `ErrorResponseConfig.instance` are removed.
 
 ## Reporting issues
 

@@ -52,6 +52,7 @@ export function createErrorCatalog<T extends Record<string, CatalogEntry>>(
                 errorCode: String(key),
                 expose: options.expose ?? entry.expose,
                 type: options.type ?? entry.type,
+                title: options.title ?? entry.title,
                 // Copies: the entry outlives the request, and what one request writes into
                 // `err.metadata` must not be sent to the following ones.
                 metadata: options.metadata ?? clonePlain(entry.metadata),
