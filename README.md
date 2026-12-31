@@ -440,14 +440,14 @@ HttpError.tooManyRequests('Slow down', 30).getHeaders(); // { 'Retry-After': '30
 
 Adapters set these headers automatically. One that Node cannot send, because a
 translated text has a character such as `’` or `€`, is dropped and reported to
-`onHookError`: the status and the other headers survive. So is `Upgrade` in HTTP/2, which
-has no such header. (CR, LF and NUL are refused when the error is created.) The headers that
+`onHookError`: the status and the other headers survive. So are `Upgrade` and `Connection` in
+HTTP/2, which does not have them. (CR, LF and NUL are refused when the error is created.) The headers that
 described the answer your handler did not finish, such as `Content-Encoding`, `ETag` or a
 public `Cache-Control`, are removed.
 
 RFC 9110 requires a header with some statuses, and only you know its value: give
-`WWW-Authenticate` with 401, `Allow` with 405, `Proxy-Authenticate` with 407 and `Upgrade`
-with 426.
+`WWW-Authenticate` with 401, `Allow` with 405, `Proxy-Authenticate` with 407, `Upgrade` and
+`Connection: Upgrade` with 426.
 
 429 and 503 say `Retry-After: 60` when you give no delay. If you do not know it, pass
 `retryAfter: null` (`HttpError.tooManyRequests('Slow down', null)`) and none is sent.

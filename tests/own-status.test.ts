@@ -25,6 +25,9 @@ describe('HttpError.fromError() and the status of a foreign error', () => {
     it('takes from a believed error only the headers that belong to an error status', () => {
         const headers = { Allow: 'GET, HEAD', 'Set-Cookie': 'a=1', 'Content-Type': 'text/plain', 'WWW-Authenticate': 'Bearer\r\nX: 1' };
         expect(HttpError.fromError(createError(405, 'Read only', { headers })).getHeaders()).toEqual({ allow: 'GET, HEAD' });
+        const upgrade = { upgrade: 'websocket', connection: 'Upgrade' }; // RFC 9110 §7.8: one without the other is not valid
+        expect(HttpError.fromError(createError(426, { headers: upgrade })).getHeaders()).toEqual(upgrade);
+        expect(HttpError.fromError(createError(415, { headers: { Accept: 'image/png' } })).getHeaders()).toEqual({ accept: 'image/png' });
     });
 
     it('takes its delay, and makes up none', () => {

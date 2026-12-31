@@ -24,7 +24,7 @@ export type ForeignError = Readonly<Record<string, unknown>>;
 /** The headers RFC 9110 ties to an error status. No other header is taken from a foreign error. */
 const ERROR_HEADERS: ReadonlySet<string> = new Set([
     'www-authenticate', 'proxy-authenticate', 'allow', 'retry-after', 'content-range',
-    'upgrade', 'accept-encoding', 'accept-patch', 'accept-post',
+    'upgrade', 'connection', 'accept', 'accept-encoding', 'accept-patch', 'accept-post',
 ]);
 
 /** The 4xx or 5xx an error claims for itself. A claim, not a proof. */
