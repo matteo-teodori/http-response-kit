@@ -44,12 +44,15 @@ spec major, except a security fix, which may tighten it in a minor.
 - **Node.js:** the versions listed in `engines` (currently `>= 20`). CI runs every
   major from the oldest supported one to the active LTS. Dropping a Node major is a
   breaking change. **Node 20** reached end-of-life on 2026-04-30: it is deprecated as
-  of 2.2.0, and still tested in every 2.x.
+  of 2.2.0, and still tested in every 2.x. Our tools no longer run there, so what is
+  tested on it is the package that a newer Node has built: every conformance vector,
+  and a real server for each framework that still supports it.
 - **Frameworks:** the adapters are tested against Express 4 and 5, Fastify 5, Koa 2
   and 3, Hono 4 and 5.
-- **TypeScript:** the published declarations work from TypeScript 5.0 to 7.1, in every
-  module resolution mode. The package itself is built with 6.0 until typescript-eslint
-  supports 7.
+- **TypeScript:** 5.0 and later read the published declarations, in every module
+  resolution mode. CI compiles an application with 5.0 and with the current version.
+  Before 5.4, one that writes declarations of its own has to name the types that it
+  exports, as in `export const kit: ResponseKit = createResponseKit()`.
 
 ## What a 3.0 would change
 

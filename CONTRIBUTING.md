@@ -17,6 +17,7 @@ every version in `engines`.
 ## Guidelines
 
 - **Zero runtime dependencies** is a hard constraint of this project. Framework adapters must use structural typing only.
+- `express4`, `koa2` and `hono4` are the older majors that the adapters support, `typescript5` the oldest TypeScript that [SUPPORT.md](SUPPORT.md) promises. Dependabot does not update such aliases: look at `npm outdated` now and then, and stay inside each major. `typescript5` never moves.
 - Public API changes require tests and a CHANGELOG entry, and must respect [SemVer](https://semver.org/).
 - Security-sensitive behavior (message exposure, stack traces, metadata) must be **safe by default**; anything that widens exposure must be opt-in.
 - Keep the standard envelope and the RFC 9457 output consistent with the documented schemas in `src/schemas`.
