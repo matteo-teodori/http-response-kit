@@ -466,7 +466,9 @@ translated text has a character such as `’` or `€`, is dropped and reported 
 HTTP/2, which does not have them. (CR, LF and NUL are refused when the error is created.)
 
 The headers that described the answer your handler did not finish, such as
-`Content-Encoding`, `ETag`, `X-Accel-Redirect` or a public `Cache-Control`, are removed.
+`Content-Encoding`, `ETag`, `X-Accel-Redirect` or a public `Cache-Control`, are removed. The
+others stay, cookies included. On Koa too, whose own handler removes them all: set the cookie
+of a session after the last check that can refuse it.
 
 RFC 9110 requires a header with some statuses, and only you know its value: give
 `WWW-Authenticate` with 401, `Allow` with 405, `Proxy-Authenticate` with 407, `Upgrade` and
@@ -498,6 +500,10 @@ reply.code(201).send(kit.created(user));                // Fastify
 ctx.status = 201; ctx.body = kit.created(user);         // Koa
 c.json(kit.created(user), 201);                         // Hono
 ```
+
+On Hono, and in an `async` handler of Fastify, `return` that call. Without it Fastify sends a
+second, empty answer, and with some `onSend` hooks, such as that of a session, this ends the
+process.
 
 204, 205 and 304 carry **no HTTP body at all**, not even `kit.noContent()`:
 
