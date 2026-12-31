@@ -344,7 +344,8 @@ the SDK of an upstream puts there what *you* got. A 401 from Stripe means that y
 was refused, not your user's session. So the status of an error is used only when
 
 1. the error says that it is meant for the client, with a boolean `expose`: `http-errors`
-   and all that is built on it (`express.json()`, `ctx.throw()`, `@fastify/sensible`...);
+   and all that is built on it (`express.json()`, `ctx.throw()`, `@fastify/sensible`...). The
+   text of a failed system call stays hidden, because it names your paths;
 2. your framework made it: Fastify's errors and those of `@fastify/error`, Hono's
    `HTTPException`, a body or a URL that does not parse. (An `HTTPException` with a redirect
    is an answer, and is sent as it is);

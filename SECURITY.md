@@ -16,7 +16,7 @@ You can expect an acknowledgement within 72 hours and a coordinated disclosure t
 - **5xx messages are never exposed to clients by default** (`expose: false`): internal error details (DB errors, connection strings, stack info) stay server-side.
 - `metadata`, extensions and validation issues are omitted for non-exposable errors. The `metadataSanitizer` hook can also filter the first two, in both formats; it does not run on successes, nor on what a call adds to one response.
 - `exposeServerErrors` lifts that for every 5xx, except errors with an explicit `expose: false` and system errors.
-- **The status, text or headers of an upstream are not passed on.** An error that is not ours keeps its status only with proof that it was made for our client; in doubt it is a 500.
+- **The status, text or headers of an upstream are not passed on.** An error that is not ours keeps its status only with proof that it was made for our client; in doubt it is a 500. The text of a failed system call stays hidden even then: it names paths and addresses.
 - Stack traces and cause chains, which contain the original message, are serialized **only** in development mode or on an explicit `includeStack: true`. The mode is read at run time, so a bundler cannot turn it on.
 - Core response fields (`success`, `status_code`, ...) are protected from override via `additionalFields`, in both casings.
 - A failing hook, header or value never replaces the answer, and never ends the process.

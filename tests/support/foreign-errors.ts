@@ -57,11 +57,18 @@ class AppError extends Error {
     expose = true;
 }
 
+/** What `fs` throws. http-errors declares its text public on a 404. */
+const missingFile = () => {
+    const path = '/srv/secret/a.png';
+    return Object.assign(new Error(`ENOENT: no such file or directory, stat '${path}'`), { errno: -2, code: 'ENOENT', syscall: 'stat', path });
+};
+
 /** Errors whose status was chosen for our client. */
 export const believed: ForeignCase[] = [
     { what: 'http-errors 404', make: () => createError(404, 'No such order'), status: 404, text: 'No such order' },
     { what: 'http-errors 503', make: () => createError(503, 'secret pool exhausted'), status: 503 },
     { what: 'a 404 that hides its text, as `send` makes them', make: () => createError(404, new Error('ENOENT /srv/secret/a.png'), { expose: false }), status: 404 },
+    { what: 'a missing file, as koa-send makes a 404 of it', make: () => createError(404, missingFile()), status: 404 },
     { what: 'raw-body: our client hung up', make: () => createError(400, 'request aborted', { code: 'ECONNABORTED' }), status: 400, text: 'request aborted' },
     { what: 'http-errors around an application error', make: () => createError(409, new CouponError('Coupon expired')), status: 409, text: 'Coupon expired' },
     { what: 'http-errors around an error of another copy of http-errors', make: () => createError(new OtherNotFound('No such order')), status: 404, text: 'No such order' },

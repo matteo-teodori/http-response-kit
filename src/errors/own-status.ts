@@ -59,10 +59,13 @@ export function declaredStatus(error: unknown): number | undefined {
 
 /**
  * The HttpError for a foreign error whose status is believed: its text if it is a 4xx (or as
- * its `expose` says), and its error headers. No delay is made up when it gives none.
+ * its `expose` says) and not that of a system call, and its error headers. No delay is made up
+ * when it gives none.
  */
 export function adoptError(error: ForeignError, status: number, headers: unknown = error.headers): HttpError {
-    const { message, expose } = error;
+    const { message, expose, syscall } = error;
+    // When it only repeats the default of the status, as in every 5xx of http-errors, nobody chose it.
+    const chosen = typeof expose === 'boolean' && expose !== (status < 500) ? expose : undefined;
     // A plain object in http-errors, a `Headers` in Hono.
     const source = Object(headers) as Iterable<[string, unknown]> | Record<string, unknown>;
     const own: Record<string, string> = {};
@@ -74,8 +77,9 @@ export function adoptError(error: ForeignError, status: number, headers: unknown
     }
     return wrapError(error, status, {
         message: typeof message === 'string' && message !== '' ? message : undefined,
-        // When it only repeats the default of the status, as in every 5xx of http-errors, nobody chose it.
-        expose: typeof expose === 'boolean' && expose !== (status < 500) ? expose : undefined,
+        // What a system call says names our paths and addresses. http-errors declares it public all the same
+        // when somebody makes a 4xx of it, as koa-send does with a missing file.
+        expose: typeof syscall === 'string' ? false : chosen,
         headers: own,
         retryAfter: parseRetryAfter(own['retry-after']) ?? null,
     });

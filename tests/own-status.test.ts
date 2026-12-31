@@ -40,6 +40,13 @@ describe('HttpError.fromError() and the status of a foreign error', () => {
         expect(HttpError.fromError(createError(503, { headers: { 'Retry-After': 'soon' } })).retryAfter).toBeUndefined();
     });
 
+    it('hides the text of a failed system call on every status, also where the kit exposes its 5xx', () => {
+        const refused = Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:5432'), { code: 'ECONNREFUSED', syscall: 'connect' });
+        const err = HttpError.fromError(createError(503, refused));
+        expect(err).toMatchObject({ code: 503, message: refused.message }); // for the logs
+        expect(createResponseKit({ exposeServerErrors: true }).error(err).error.message).toBe(err.details);
+    });
+
     it('gives an error without a text that of its status', () => {
         const err = HttpError.fromError(Object.assign(new Error(), { expose: true, status: 409 }));
         expect(err).toMatchObject({ code: 409, message: err.details });
