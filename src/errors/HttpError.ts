@@ -164,15 +164,16 @@ function problemTypeUri(type: string, base: string | undefined): string {
  * // With custom message
  * throw new HttpError(404, { message: 'User not found' });
  *
- * // With metadata + stable application code
- * throw new HttpError(400, {
- *   message: 'Validation failed',
- *   errorCode: 'VALIDATION_FAILED',
- *   metadata: { fields: ['email', 'password'] }
+ * // With data for the client + stable application code
+ * throw new HttpError(409, {
+ *   message: 'That name is taken',
+ *   errorCode: 'NAME_TAKEN',
+ *   metadata: { suggestion: 'anna2' }
  * });
  *
  * // Using factory methods
  * throw HttpError.notFound('Resource not found');
+ * throw HttpError.conflict('That name is taken', { suggestion: 'anna2' }); // metadata: sent
  * throw HttpError.validation([{ field: 'email', message: 'Invalid email' }]);
  *
  * // With a problem type and members of its own (RFC 9457)
@@ -218,7 +219,7 @@ export class HttpError extends Error {
     /** Default error description from definition */
     readonly details: string;
 
-    /** Additional error metadata */
+    /** Data for the client, sent when the error is exposed */
     readonly metadata: Record<string, unknown> | undefined;
 
     /** Original error cause (also available as native `Error.cause`) */

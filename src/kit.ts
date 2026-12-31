@@ -248,7 +248,7 @@ export class ResponseKit {
     // Success
     // ========================================================================
 
-    /** Format a success response */
+    /** Format the body of a success. The HTTP status is yours to set, also for the methods below. */
     success<T = unknown>(config: SuccessResponseConfig<T> = {}): SuccessResponse<T> {
         const { data, message, statusCode = HttpSuccessCode.OK, requestId } = config;
         const metadata = config.metadata ?? {}; // a `null` from a database is "none" too
@@ -468,27 +468,27 @@ export class ResponseKit {
         return this.success<T>({ data, message, statusCode: HttpSuccessCode.OK });
     }
 
-    /** 201 Created */
+    /** 201 Created. Only the body: send it with that status, `res.status(201).json(...)`. */
     created<T = unknown>(data?: T, message?: string): SuccessResponse<T> {
         return this.success<T>({ data, message, statusCode: HttpSuccessCode.CREATED });
     }
 
-    /** 202 Accepted */
+    /** 202 Accepted. Only the body: send it with that status. */
     accepted<T = unknown>(data?: T, message?: string): SuccessResponse<T> {
         return this.success<T>({ data, message, statusCode: HttpSuccessCode.ACCEPTED });
     }
 
-    /** 204 No Content */
+    /** 204 No Content. HTTP gives this status no body: end the response with `res.status(204).end()`. */
     noContent(): SuccessResponse<never> {
         return this.success<never>({ statusCode: HttpSuccessCode.NO_CONTENT });
     }
 
-    /** 206 Partial Content */
+    /** 206 Partial Content. Only the body: send it with that status. */
     partialContent<T = unknown>(data?: T, message?: string): SuccessResponse<T> {
         return this.success<T>({ data, message, statusCode: HttpSuccessCode.PARTIAL_CONTENT });
     }
 
-    /** 304 Not Modified */
+    /** 304 Not Modified. HTTP gives this status no body: end the response without one. */
     notModified(): SuccessResponse<never> {
         return this.success<never>({ statusCode: HttpRedirectCode.NOT_MODIFIED });
     }

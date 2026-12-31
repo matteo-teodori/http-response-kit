@@ -13,17 +13,15 @@ import { HttpError } from '../errors/HttpError';
 export const PROBLEM_CONTENT_TYPE = 'application/problem+json';
 
 /**
- * Build an RFC 9457 Problem Details object from any error.
- *
- * Without a kit there are no hooks and no safety net: a BigInt or a cycle in the extensions
- * makes `JSON.stringify()` throw, which `kit.problem()` prevents.
+ * Build an RFC 9457 Problem Details object from any error. It knows no kit: the base URI, the
+ * messages and the sanitizer of yours only apply in `kit.problem()`, which also makes sure
+ * that the result can be sent. Here a BigInt or a cycle in the extensions makes
+ * `JSON.stringify()` throw.
  *
  * @example
  * ```ts
- * res
- *   .status(problem.status)
- *   .set('Content-Type', PROBLEM_CONTENT_TYPE)
- *   .json(toProblem(err, { typeBase: 'https://errors.example.com' }));
+ * const problem = toProblem(err, { typeBase: 'https://errors.example.com' });
+ * res.status(problem.status).set('Content-Type', PROBLEM_CONTENT_TYPE).json(problem);
  * ```
  */
 export function toProblem(error: unknown, options: ProblemOptions = {}): ProblemDetails {

@@ -37,7 +37,6 @@ const TAKEN_FOR_GRANTED: Record<string, string> = {
     ctx: `declare const ctx: import('koa').Context;`,
     c: `declare const c: import('hono').Context;`,
     err: `declare const err: import('http-response-kit').HttpError;`,
-    problem: `declare const problem: import('http-response-kit').ProblemDetails;`,
     logger: `declare const logger: { error(details: object): void; info(details: object): void };`,
     user: `declare const user: { id: number };`,
     users: `declare const users: Array<{ id: number }>;`,

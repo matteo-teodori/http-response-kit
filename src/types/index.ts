@@ -30,7 +30,7 @@ export interface HttpErrorInfo {
  * Mirrors the common `errors[]` extension of RFC 9457.
  */
 export interface ValidationIssue {
-    /** The field/path that failed validation (e.g. "email", "items[0].qty") */
+    /** The field/path that failed validation (e.g. "email", "items.0.qty") */
     field: string;
     /** Human-readable description of the issue */
     message: string;
@@ -44,7 +44,10 @@ export interface ValidationIssue {
 export interface HttpErrorOptions {
     /** Custom error message */
     message?: string | undefined;
-    /** Additional metadata */
+    /**
+     * Data for the client: sent when the error is exposed, as every 4xx is by default. What is
+     * only for your logs goes in `cause`. Problem Details leave it out: use `extensions` there.
+     */
     metadata?: Record<string, unknown> | undefined;
     /**
      * Original error cause (also set as the native ES2022 `Error.cause`). As there, it can
@@ -140,7 +143,7 @@ export interface ErrorResponseConfig {
     includeStack?: boolean | undefined;
     /** Additional fields to include */
     additionalFields?: Record<string, unknown> | undefined;
-    /** Fallback status code for unknown errors */
+    /** Fallback status code for unknown errors. A 4xx exposes their original text. */
     fallbackCode?: number | undefined;
     /** Correlation/request id echoed as `request_id` */
     requestId?: string | undefined;
@@ -286,8 +289,8 @@ export interface HttpErrorLike {
 
 /**
  * Standard success response structure.
- * The index signature `[key: string]: unknown` allows additional fields via
- * `additionalFields`, but extra properties will be typed as `unknown` at compile time.
+ * The index signature `[key: string]: unknown` is for the members that a
+ * `responseTransformer` adds.
  */
 export interface SuccessResponse<T = unknown> {
     success: true;
