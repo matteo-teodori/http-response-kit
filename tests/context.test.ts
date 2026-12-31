@@ -9,27 +9,27 @@ import { createResponseKit } from '../src/kit';
 import { HttpError } from '../src/errors/HttpError';
 
 describe('createRequestContext', () => {
-    it('propagates requestId into success and error responses automatically', () => {
+    it('propagates requestId into success and error responses automatically, across an await', async () => {
         const ctx = createRequestContext();
         const kit = createResponseKit({ includeTimestamp: false, requestIdProvider: () => ctx.getRequestId() });
 
-        ctx.run({ requestId: 'req-42' }, () => {
-            expect(kit.ok({ id: 1 }).request_id).toBe('req-42');
-            expect(kit.error(HttpError.notFound()).request_id).toBe('req-42');
-            expect(kit.problem(HttpError.notFound()).request_id).toBe('req-42');
+        const ids = await ctx.run({ requestId: 'req-42' }, async () => {
+            await new Promise((resolve) => setImmediate(resolve));
+            return [kit.ok({ id: 1 }), kit.error(HttpError.notFound()), kit.problem(HttpError.notFound())].map((body) => body.request_id);
         });
+        expect(ids).toEqual(['req-42', 'req-42', 'req-42']);
     });
 
     it('an explicit requestId still wins over the provider', () => {
         const ctx = createRequestContext();
         const kit = createResponseKit({ includeTimestamp: false, requestIdProvider: () => ctx.getRequestId() });
-        ctx.run({ requestId: 'from-context' }, () => {
-            expect(kit.success({ requestId: 'explicit' }).request_id).toBe('explicit');
-        });
+        expect(ctx.run({ requestId: 'from-context' }, () => kit.success({ requestId: 'explicit' }).request_id)).toBe('explicit');
     });
 
-    it('returns undefined outside any run() scope', () => {
+    it('gives the whole store inside run(), and undefined outside', () => {
         const ctx = createRequestContext();
+        const store = { requestId: 'r', tenant: 'acme' };
+        expect(ctx.run(store, () => ctx.get())).toBe(store);
         expect(ctx.get()).toBeUndefined();
         expect(ctx.getRequestId()).toBeUndefined();
     });
@@ -37,9 +37,6 @@ describe('createRequestContext', () => {
     it('stores are isolated from each other', () => {
         const a = createRequestContext();
         const b = createRequestContext();
-        a.run({ requestId: 'a' }, () => {
-            expect(a.getRequestId()).toBe('a');
-            expect(b.getRequestId()).toBeUndefined();
-        });
+        expect(a.run({ requestId: 'a' }, () => [a.getRequestId(), b.getRequestId()])).toEqual(['a', undefined]);
     });
 });
