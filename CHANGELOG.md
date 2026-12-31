@@ -74,6 +74,7 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 - **Without `onError`, or when it fails, an unexpected error goes to the framework's own log**: `request.log` on Fastify, the `error` event on Koa, `console.error` on Express and Hono. On Fastify the entry has the request too, like those of Fastify itself.
 - On Express `onError` also hears of an error that comes after the first bytes of the answer, as on Koa.
 - A wrapped error has the stack of the line that failed. pino and `console.error` print it twice, because it is also in the cause.
+- `getCauseChain()` names the last cause also when it is not an `Error`, such as the plain object that a database client gives.
 - The class is called `HttpError` in log entries, no longer `_HttpError`.
 - A header that Node cannot send is reported to `onHookError`, or without one to `console.error`.
 

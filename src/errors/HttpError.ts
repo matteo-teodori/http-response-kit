@@ -727,6 +727,12 @@ export class HttpError extends Error {
             current = (current as { cause?: unknown }).cause;
             depth++;
         }
+        // The last cause can be anything, such as the plain object that an SDK gave. An Error made for it
+        // has the same text.
+        if (current !== undefined && current !== null && !isError(current)) {
+            const text = messageOf(current);
+            if (!chain.at(-1)?.endsWith(text)) chain.push(text);
+        }
         return chain;
     }
 }

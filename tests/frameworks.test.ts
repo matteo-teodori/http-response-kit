@@ -993,3 +993,19 @@ describe.each([['hono 4', Hono4 as unknown as typeof Hono], ['hono 5', Hono]])('
         expect(onError).not.toHaveBeenCalled();
     });
 });
+
+describe('hono 5', () => {
+    it('logs what was thrown, which Hono wraps when it is not an Error', async () => {
+        const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const app = new Hono();
+        app.onError(createApi().hono.errorHandler());
+        app.get('/thrown', () => { throw { message: 'duplicate key', code: '23505' }; });
+        app.get('/cause', () => { throw new Error('Cannot save the user', { cause: { message: 'duplicate key' } }); });
+        for (const path of ['/thrown', '/cause']) {
+            log.mockClear();
+            expect((await app.request(path)).status).toBe(500);
+            expect(log.mock.calls.join(), path).toContain('duplicate key');
+        }
+        log.mockRestore();
+    });
+});
