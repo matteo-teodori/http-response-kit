@@ -183,6 +183,7 @@ describe('Fastify adapter', () => {
         const ajvError = {
             statusCode: 400,
             message: "body/email must match format \"email\"",
+            validationContext: 'body',
             validation: [{ instancePath: '/email', message: 'must match format "email"', keyword: 'format' }],
         };
         const reply = mockReply();
@@ -198,11 +199,19 @@ describe('Fastify adapter', () => {
         const ajvError = {
             statusCode: 400,
             message: 'bad',
+            validationContext: 'body',
             validation: [{ instancePath: '/email', message: 'invalid', keyword: 'format' }],
         };
         const reply = mockReply();
         fastifyErrorHandler({ kit, validationStatus: 400 })(ajvError, { headers: {} }, reply);
         expect(reply.statusCode).toBe(400);
+    });
+
+    it('removes a stale header from the raw response too: before Fastify 5.12 `removeHeader()` leaves it there', () => {
+        const removed: string[] = [];
+        const reply = { ...mockReply(), raw: { removeHeader: (name: string) => removed.push(name) } };
+        fastifyErrorHandler({ kit, onError: () => undefined })(new Error('the stream failed'), { headers: {} }, reply);
+        expect(removed).toContain('content-encoding');
     });
 
     it('notFound handler should produce a consistent 404', () => {

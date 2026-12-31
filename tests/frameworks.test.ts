@@ -871,6 +871,59 @@ describe('over HTTP/2', () => {
     });
 });
 
+describe('fastify 5: an answer that a hook refuses', () => {
+    const start = (config: BoundAdapterOptions = quiet, fastifyOptions: FastifyServerOptions = {}) => {
+        const app = Fastify(fastifyOptions);
+        app.setErrorHandler(createApi().fastify.errorHandler(config));
+        return app;
+    };
+
+    it('because it does not match its schema is our failure, a 500 that is logged', async () => {
+        const lines: string[] = [];
+        const app = start({}, { logger: { level: 'error', stream: { write: (line: string) => { lines.push(line); } } } });
+        // What @fastify/response-validation does.
+        const invalid = Object.assign(new Error("response must have required property 'secret'"), {
+            statusCode: 500, validation: [{ instancePath: '', message: "must have required property 'secret'", params: { missingProperty: 'secret' } }],
+        });
+        app.get('/orders/:id', { preSerialization: async (_request, reply) => { if (reply.statusCode === 200) { reply.code(500); throw invalid; } } }, async () => ({}));
+        const res = await app.inject('/orders/42');
+        expect(res.statusCode).toBe(500);
+        expect(res.payload).not.toContain('secret');
+        // Where only errors are logged, nothing else says which request it was.
+        expect(JSON.parse(lines[0]!)).toMatchObject({ req: { method: 'GET', url: '/orders/42' }, err: { message: expect.stringContaining('secret') } });
+    });
+
+    it('whatever it is: ours arrives, not the text of the hook', async () => {
+        const down = async () => { throw new Error('connect ECONNREFUSED secret:6379'); }; // a session store
+        const app = start();
+        app.addHook('onRequest', async (_request, reply) => { reply.header('x-cors', 'yes'); });
+        app.get('/success', { onSend: down }, async () => ({ ok: true }));
+        app.get('/error', { onSend: [async (_request, reply, payload) => { reply.header('content-encoding', 'gzip'); return payload; }, down] }, async () => { throw HttpError.notFound('No such order'); });
+        app.get('/serialization', { preSerialization: down }, async () => ({ ok: true }));
+        for (const [url, status] of [['/success', 500], ['/error', 404], ['/serialization', 500]] as const) {
+            const res = await app.inject(url);
+            expect(res.json(), url).toMatchObject({ success: false, status_code: status });
+            expect(res, url).toMatchObject({ statusCode: status, headers: { 'x-cors': 'yes', 'content-type': 'application/json; charset=utf-8' } });
+            expect(res.headers['content-encoding'], url).toBeUndefined();
+            expect(res.payload, url).not.toContain('secret');
+        }
+    });
+
+    it('nor does a header of the application that Node refuses end the process or the contract', async () => {
+        const app = start();
+        app.get('/ok', async (_request, reply) => { reply.header('x-name', 'Łukasz'); return {}; });
+        app.get('/error', async (_request, reply) => { reply.header('x-name', 'Łukasz'); throw HttpError.notFound('No such order'); });
+        const unhandled = vi.fn();
+        process.on('unhandledRejection', unhandled);
+        await app.ready();
+        const send = await serve((req, res) => { app.routing(req, res); });
+        expect(await send('/ok')).toMatchObject({ status: 500, json: { success: false, status_code: 500 } });
+        expect(await send('/error')).toMatchObject({ status: 404, json: { error: { message: 'No such order' } } });
+        process.off('unhandledRejection', unhandled);
+        expect(unhandled).not.toHaveBeenCalled();
+    });
+});
+
 describe.each([['express 4', express4], ['express 5', express]])('%s: what Express does by itself', (_name, create) => {
     it('cuts an answer that fails half way and prints the error, and onError is told', async () => {
         const print = vi.spyOn(console, 'error').mockImplementation(() => undefined);

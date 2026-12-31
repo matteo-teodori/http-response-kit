@@ -20,6 +20,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 - **No stack traces from production bundles.** esbuild and Rolldown, on their default platform, replace `process.env.NODE_ENV` with `"development"`, and that turned development mode on. It is now read at run time. If you wrote `isDevelopment: process.env.NODE_ENV === 'development'`, as our documentation said, delete that line: it brings the leak back.
 - **`asyncHandler()` no longer lets a request through** when the handler rejects without a reason (`Promise.reject()`). Express read that as "carry on" and ran the protected route.
 - **A failing hook no longer ends the process or replaces the answer.** An `onError` that throws or rejects did. It is reported to `onHookError`, which may be async too, or without one to `console.error`.
+- **On Fastify the text of a failing hook no longer reaches the client.** An `onSend` or `preSerialization` hook that always fails, such as that of a session whose store is down, failed on our answer too. Fastify then sent its message, with the address of the store.
 - **A header of an error no longer ends the process in HTTP/2.** The `Upgrade` that a 426 needs did, at each request: HTTP/2 has no such header. It is now dropped, and reported to `onHookError`.
 - **The validation issues of a hidden error are hidden too**, like its message and metadata. Hidden means `expose: false`, the default of every 5xx.
 - **Each error has its own copy of the `metadata` in its catalog entry.** It was one object for all requests: what one wrote into `err.metadata` was sent to the following ones.
@@ -38,6 +39,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 | The error has a header that Node cannot send, or `metadata` or validation issues that JSON cannot carry: a BigInt, a cycle | 500, or the framework's own page | its own |
 | `retryAfter` is a fraction, as when a limiter divides milliseconds | 500 | its own, and the delay is rounded up |
 | Fastify: a schema with `$async`, or a validator wired by hand (Zod, Valibot, Joi, Yup, Superstruct), refuses the request | 500 | 422 |
+| Fastify: `@fastify/response-validation` refuses an answer of yours | 422 | 500 |
 | Koa: a bare 404 or 405, with the new not-found handler | plain text | the same, in the contract |
 
 The text of an error that declares itself a 4xx, or that the framework made, is sent as well: `createError(404, 'No row in users')` was a generic 500. An error that has only a `status` is still a 500, because it can be the answer that an upstream gave to you: see [which statuses reach the client](https://github.com/matteo-teodori/http-response-kit#which-statuses-reach-the-client).
@@ -68,7 +70,7 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 
 ### Logs that change
 
-- **Without `onError`, or when it fails, an unexpected error goes to the framework's own log**: `request.log` on Fastify, the `error` event on Koa, `console.error` on Express and Hono.
+- **Without `onError`, or when it fails, an unexpected error goes to the framework's own log**: `request.log` on Fastify, the `error` event on Koa, `console.error` on Express and Hono. On Fastify the entry has the request too, like those of Fastify itself.
 - On Express `onError` also hears of an error that comes after the first bytes of the answer, as on Koa.
 - A wrapped error has the stack of the line that failed. pino and `console.error` print it twice, because it is also in the cause.
 - The class is called `HttpError` in log entries, no longer `_HttpError`.

@@ -19,7 +19,7 @@
  * @module adapters/fastify
  */
 
-import { HttpError } from '../errors/HttpError';
+import { HttpError, isError } from '../errors/HttpError';
 import { claimedStatus, type ForeignError } from '../errors/own-status';
 import { limitIssues, MAX_VALIDATION_ERRORS } from '../errors/validation';
 import { buildErrorPayload, extractRequestId, routeNotFound, type AdapterOptions } from './shared';
@@ -46,6 +46,13 @@ export interface FastifyLikeReply {
     removeHeader?(name: string): unknown;
     serializer?(serialize: (body: any) => string): unknown;
     send(body: any): unknown;
+    getHeaders?(): Record<string, any>;
+    raw?: {
+        headersSent?: boolean;
+        removeHeader(name: string): unknown;
+        writeHead?(status: number, headers: Record<string, any> | undefined): unknown;
+        end?(body: string): unknown;
+    };
 }
 
 /** One issue of a failed validation, as AJV and TypeBox describe it or as Zod and Standard Schema do */
@@ -76,8 +83,10 @@ function fieldOf({ instancePath = '', path = instancePath, params }: SchemaIssue
  * error must also say what it is.
  */
 function issuesOf({ name, message, validation, validationContext, issues, errors }: ForeignError): SchemaIssue[] | undefined {
-    if (Array.isArray(validation)) return validation;
+    // Without that mark it is not the request: @fastify/response-validation lists in `validation` what is
+    // wrong with OUR answer, and that is a 500.
     if (typeof validationContext !== 'string') return undefined;
+    if (Array.isArray(validation)) return validation;
     if (Array.isArray(issues)) return issues; // Zod, Valibot
     if (validation === true && Array.isArray(errors)) return errors; // AJV, for a schema with `$async`
     // Joi, Yup, Superstruct
@@ -92,12 +101,11 @@ function validationError(error: unknown, options: AdapterOptions): HttpError | u
         return undefined;
     }
 
-    const { message, validation, validationContext } = error as ForeignError;
+    const { message, validation, validationContext } = error as ForeignError & { validationContext: string };
     // Cut before converting: there can be half a million of them.
     const max = options.maxValidationErrors ?? options.kit?.getConfig().maxValidationErrors ?? MAX_VALIDATION_ERRORS;
-    const part = typeof validationContext === 'string' ? validationContext : 'body';
     const errors = found.slice(0, max).map((issue) => ({
-        field: fieldOf(issue, part),
+        field: fieldOf(issue, validationContext),
         message: issue.message ?? 'Invalid value',
         code: issue.keyword ?? issue.code,
     }));
@@ -128,6 +136,7 @@ function statusOf(reply: FastifyLikeReply, error: ForeignError): number | undefi
 
 /** Sends the error, whoever found it */
 function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeReply, options: AdapterOptions): void {
+    const { raw, send } = reply;
     const payload = buildErrorPayload(error, {
         requestId:
             extractRequestId(request.headers, options.requestIdHeader) ??
@@ -137,7 +146,12 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         isHttp2: request.raw?.httpVersionMajor === 2,
         status: (foreign) => statusOf(reply, foreign),
         getHeader: (name) => reply.getHeader?.(name),
-        removeHeader: (name) => reply.removeHeader?.(name),
+        removeHeader: (name) => {
+            reply.removeHeader?.(name);
+            // For a stream that fails before its first byte Fastify has already moved them there, and
+            // before 5.12 it does not remove them from there.
+            if (!raw?.headersSent) raw?.removeHeader(name);
+        },
         // Named by @fastify/error, which Fastify, its plugins and applications use, or by a plugin itself
         // (`FastifyCompressError`). Not the code: the JSON error of another Fastify service, copied onto an
         // Error, has it. The rest is how Fastify's documentation tells a content type parser to report a
@@ -145,7 +159,8 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         isNative: ({ name, status, statusCode, validationContext }) =>
             /^Fastify/.test(String(name)) ||
             (name === 'SyntaxError' && statusCode === 400 && status === undefined && validationContext === undefined),
-        log: (err) => request.log?.error({ err }, err.message),
+        // With the request, as Fastify does: where only errors are logged, nothing else names the route.
+        log: (err) => request.log?.error({ req: request, err }, err.message),
     }, options);
 
     reply.status(payload.status);
@@ -155,7 +170,23 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
     }
     // Otherwise Fastify applies the ROUTE's response schema to our answer: where a 404 is
     // documented as `{ message }` it would leave as `{}`, and with Zod as Fastify's own 500.
-    reply.serializer?.((body) => (typeof body === 'string' ? body : JSON.stringify(body)));
+    const serialize = (body: unknown): string => (typeof body === 'string' ? body : JSON.stringify(body));
+    reply.serializer?.(serialize);
+
+    // An `onSend` hook that fails on every answer, such as that of a session whose store is down, fails on
+    // ours too, and Fastify then sends the text of that failure. It does so with `send(error)`: ours leaves
+    // instead, past the hooks.
+    const headers = reply.getHeaders?.();
+    reply.send = (body) => {
+        if (!isError(body) || !raw?.writeHead || raw.headersSent) return send.call(reply, body);
+        try {
+            raw.writeHead(payload.status, headers);
+        } catch {
+            // The failure was a header of the application that Node refuses.
+            raw.writeHead(payload.status, { ...payload.headers, 'content-type': payload.contentType });
+        }
+        return raw.end?.(serialize(payload.body));
+    };
     reply.send(payload.body);
 }
 
