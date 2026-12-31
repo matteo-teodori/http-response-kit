@@ -263,6 +263,19 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
         expect(headers.getSetCookie()).toContain(own['Set-Cookie']); // Fastify sends both cookies
     });
 
+    it('answers with the status of the error, whatever a responseTransformer makes of its body', async () => {
+        const cycle: Record<string, unknown> = {};
+        cycle.self = cycle;
+        const answer = async (responseTransformer: (r: Record<string, unknown>) => unknown) => {
+            const send = await start({ config: { responseTransformer: responseTransformer as never }, fail: () => { throw HttpError.forbidden('Admins only'); } });
+            const { status, json } = await send('/fail');
+            return [status, json];
+        };
+        const ours = { success: false, status_code: 403, error: { message: 'Admins only' } };
+        expect(await answer((r) => ({ ...r, tenant: 7n }))).toMatchObject([403, { ...ours, tenant: '7' }]);
+        expect(await answer((r) => ({ ...r, error: cycle }))).toMatchObject([403, ours]);
+    });
+
     it('limits the validation issues, but not those of an error with its own limit', async () => {
         const issues = Array.from({ length: 5 }, (_, i) => ({ field: `f${i}`, message: 'Required' }));
         const options = { onError: () => undefined, maxValidationErrors: 2 };

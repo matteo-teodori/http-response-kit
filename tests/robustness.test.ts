@@ -458,6 +458,21 @@ describe('An error answer can always be serialized', () => {
         expect(onHookError).toHaveBeenCalledExactlyOnceWith('validationErrors', expect.any(TypeError));
     });
 
+    it('also after a transformer: a BigInt is text there too, and for what has no JSON the answer is ours', () => {
+        const onHookError = vi.fn();
+        const error = (responseTransformer?: (r: Record<string, unknown>) => unknown) =>
+            createResponseKit({ includeTimestamp: false, onHookError, responseTransformer: responseTransformer as never }).error(HttpError.conflict('Taken'));
+        expect(error((r) => [r.success, { id: 10n }])).toEqual([false, { id: '10' }]);
+        expect(onHookError).not.toHaveBeenCalled();
+        const unusable: Array<(r: Record<string, unknown>) => unknown> = [
+            (r) => ({ ...r, error: circular }), (r) => ({ ...r, toJSON() { throw new Error('no'); } }), () => () => 'a function',
+        ];
+        for (const transformer of unusable) expect(error(transformer)).toEqual(error());
+        expect(onHookError.mock.calls.map(([source]) => source)).toEqual(Array(3).fill('responseTransformer'));
+        // The data of a success is the application's own, and its serializer may know what a BigInt is.
+        expect(createResponseKit({ responseTransformer: (r) => ({ ...r, id: 10n }) }).ok().id).toBe(10n);
+    });
+
     it('nothing is converted when JSON.stringify works, as with a BigInt.prototype.toJSON of the application', () => {
         const at = new Date(0);
         expect(createResponseKit().error(HttpError.conflict('x', { at })).metadata!.at).toBe(at);

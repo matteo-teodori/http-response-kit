@@ -36,7 +36,7 @@ No export is removed or renamed. What else changes in answers, logs and types wa
 | A DNS query fails, as for a `mongodb+srv` address | 500 (502 when there is no such host) | 502, 503 or 504 |
 | No local port is left (`EADDRNOTAVAIL`) | 500 | 503 |
 | The client hangs up while you read its body or wait for an upstream | 502 or 500 | 400 |
-| The error has a header that Node cannot send, or `metadata` or validation issues that JSON cannot carry: a BigInt, a cycle | 500, or the framework's own page | its own |
+| The error has a header that Node cannot send, or JSON cannot carry its `metadata`, its validation issues or what a `responseTransformer` makes of it: a BigInt, a cycle | 500, or the framework's own page | its own |
 | `retryAfter` is a fraction, as when a limiter divides milliseconds | 500 | its own, and the delay is rounded up |
 | Fastify: a schema with `$async`, or a validator wired by hand (Zod, Valibot, Joi, Yup, Superstruct), refuses the request | 500 | 422 |
 | Fastify: `@fastify/response-validation` refuses an answer of yours, or you attach the issues, as `validation`, to an error that has no 4xx status | 422 | 500 |
@@ -56,10 +56,10 @@ The text of an error that declares itself a 4xx, or that the framework made, is 
 - **`paginatedCursor()`** clamps `limit` (≥ 1) and `total` (≥ 0), leaves them out when they are `null`, and gives `has_next: false` for an empty `nextCursor`.
 - **`exposeServerErrors: true`** also applies to `kit.problem()`. In both formats it no longer exposes an error with an explicit `expose: false`, nor a system error.
 - **`kit.problem()` in development mode** has `stack` and `causes`, like `kit.error()`.
-- **BigInt** in `metadata` and in validation issues is sent as a decimal string. A member that contains a cycle is left out.
+- **BigInt** in an error is sent as a decimal string: in `metadata`, in validation issues, in what a `responseTransformer` adds. A member of `metadata` that contains a cycle is left out.
 - **Not-found messages** no longer repeat the query string.
 - **`casing: 'camel'`**: `additionalFields` can no longer replace `statusCode`, `requestId` or `retryAfter`.
-- **A hook that returns something unusable** is ignored, where it put `"message": null` or an empty object in the answer.
+- **A hook that returns something unusable** is ignored, where it put `"message": null` or an empty object in the answer. So is a `responseTransformer` that puts a cycle into an error.
 - **A thrown plain object** shows the generic text on a 4xx, where it showed `[object Object]`.
 - **Fastify with the published schemas** no longer drops `metadata`, pagination, extensions and the members that you add to a validation issue. The adapter's answers do not pass through the response schema of the route, nor through a custom `setReplySerializer`.
 

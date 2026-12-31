@@ -606,9 +606,9 @@ createResponseKit({
 ```
 
 Hooks are synchronous and resilient: if `messageResolver`, `metadataSanitizer`,
-`responseTransformer` or `requestIdProvider` throws or returns something unusable, a
-promise included, the kit falls back to safe defaults (a failing hook never turns a
-404 into a 500) and reports via `onHookError`. The same goes for an adapter's
+`responseTransformer` or `requestIdProvider` throws or returns something unusable, such as a
+promise or an error with a cycle in it, the kit falls back to safe defaults (a failing hook
+never turns a 404 into a 500) and reports via `onHookError`. The same goes for an adapter's
 `onError` that throws or rejects. `onHookError` is also told when something had to be left
 out of an error's answer: a header that Node cannot send, or data that JSON cannot carry. (A
 BigInt in its `metadata` is sent as a decimal string; a member with a cycle in it is dropped.)

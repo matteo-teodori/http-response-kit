@@ -60,6 +60,18 @@ function throughJson(value: unknown): unknown {
 }
 
 /**
+ * The value itself if JSON can carry it, or else a copy with BigInt as decimal strings. Throws for a cycle,
+ * and gives `undefined` for what has no JSON, such as a function.
+ */
+function carriedByJson(value: unknown): unknown {
+    try {
+        return JSON.stringify(value) === undefined ? undefined : value;
+    } catch {
+        return throughJson(value);
+    }
+}
+
+/**
  * What a sanitizer may edit: a copy of what JSON shows. Data with a cycle has no JSON, and is most often
  * a whole `req`, of which a sanitizer keeps a header or two: only the plain objects in it are copied.
  */
@@ -162,7 +174,12 @@ export class ResponseKit {
         }
         // Hand it a DEEP clone, so that an in-place mutation followed by a failure cannot delete
         // core fields or overwrite a sanitized 5xx message: the fallback is still pristine.
-        const transformed = this.callHook('responseTransformer', () => transformer(clonePlain(pristine)), isResponse);
+        const transformed = this.callHook('responseTransformer', () => {
+            const result: unknown = transformer(clonePlain(pristine));
+            // What JSON cannot carry would cost an error its answer. The data of a success is the application's
+            // own, and its serializer may know what to do with it.
+            return response.success === false ? carriedByJson(result) : result;
+        }, isResponse);
         return (transformed === undefined ? pristine : transformed) as R;
     }
 
