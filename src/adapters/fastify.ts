@@ -22,7 +22,9 @@
 import { HttpError, isError } from '../errors/HttpError';
 import { claimedStatus, type ForeignError } from '../errors/own-status';
 import { limitIssues, MAX_VALIDATION_ERRORS } from '../errors/validation';
-import { ABANDONED_HEADERS, buildErrorPayload, extractRequestId, routeNotFound, type AdapterOptions, type ErrorPayload } from './shared';
+import {
+    ABANDONED_HEADERS, buildErrorPayload, extractRequestId, isSendableHeader, routeNotFound, type AdapterOptions, type ErrorPayload,
+} from './shared';
 
 export type { AdapterOptions };
 
@@ -49,12 +51,14 @@ export interface FastifyLikeReply {
     getHeaders?(): Record<string, any>;
     raw?: {
         headersSent?: boolean;
+        statusMessage?: string;
         getHeader?(name: string): unknown;
         setHeader?(name: string, value: any): unknown;
         removeHeader(name: string): unknown;
-        writeHead?(status: number): unknown;
+        writeHead?(status: number, headers?: Record<string, any>): unknown;
         write?(chunk: any): unknown;
         end?(body: string): unknown;
+        once?(event: string, listener: () => void): unknown;
         writableEnded?: boolean;
         destroy?(error?: Error): unknown;
     };
@@ -147,7 +151,11 @@ function statusOf(reply: FastifyLikeReply, error: ForeignError): number | undefi
 type NodeResponse = NonNullable<FastifyLikeReply['raw']>;
 
 /** The headers of the reply as they are now. Without a prototype: one can be called `constructor`. */
-const headersOf = (reply: FastifyLikeReply): Record<string, any> => ({ __proto__: null, ...reply.getHeaders?.() });
+function headersOf(reply: FastifyLikeReply): Record<string, any> {
+    const headers: Record<string, any> = { __proto__: null, ...reply.getHeaders?.() };
+    delete headers[':status']; // in HTTP/2 Node puts it among them
+    return headers;
+}
 
 /**
  * What Fastify is told when a hook has failed. An Error, because it takes anything else for a payload, and ends the
@@ -155,17 +163,18 @@ const headersOf = (reply: FastifyLikeReply): Record<string, any> => ({ __proto__
  */
 const hookFailed = (cause: unknown): Error => new Error('A hook failed', { cause });
 
+const isHttp2 = (request: FastifyLikeRequest): boolean => request.raw?.httpVersionMajor === 2;
+
 /** The replies that have an answer of ours on its way */
 const onTheWay = new WeakSet<FastifyLikeReply>();
 
 /** An error added to what has left would make a corrupt body that looks complete: cuts the answer that has begun. */
 function cutAnswer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeReply, raw: NodeResponse): void {
-    const isHttp2 = request.raw?.httpVersionMajor === 2;
     const cut = (): void => {
         // In HTTP/2 that takes an error. A HEAD has no body to cut, and there Node tells nobody that its answer is over
         // before it is ended.
-        if (isHttp2 && request.method === 'HEAD') raw.end?.('');
-        else raw.destroy?.(isHttp2 ? new Error('The answer was cut') : undefined);
+        if (isHttp2(request) && request.method === 'HEAD') raw.end?.('');
+        else raw.destroy?.(isHttp2(request) ? new Error('The answer was cut') : undefined);
     };
     if (!/HEADERS_SENT$/.test(String(Object(error).code))) {
         cut();
@@ -187,14 +196,27 @@ function cutAnswer(error: unknown, request: FastifyLikeRequest, reply: FastifyLi
 }
 
 /**
+ * Before Node refuses a header it has already noted that a 204 has no body, or that the body goes in chunks. It would do the
+ * same with our answer, which has a body and its length. The `statusMessage`, which it sets first, tells whether it has tried.
+ */
+function forgetHead(request: FastifyLikeRequest, raw: NodeResponse): void {
+    if (isHttp2(request) || !raw.statusMessage) return;
+    Object.assign(raw, { _hasBody: request.method !== 'HEAD', chunkedEncoding: false });
+}
+
+/**
  * Whatever is written on `raw` from here on, the client gets what `write` writes. It works as any middleware that wraps a
  * response, and puts back what it found before it writes: so those that have wrapped it too, before or after, go on
- * working. One is express-session, which ends an answer only when its store has saved.
+ * working. One is express-session, which ends an answer only when its store has saved. (Not one that takes its wrapper off
+ * in an `onSend` hook: it takes ours off too.)
  */
 function replaceAnswer(raw: NodeResponse, write: () => void): void {
     const found = { writeHead: raw.writeHead, write: raw.write, end: raw.end };
-    const end = (): unknown => {
+    // A hook that writes by itself can give a callback, and wait for it, or give back there what it has taken.
+    const isCallback = (arg: unknown): arg is () => void => typeof arg === 'function';
+    const end = (...args: unknown[]): unknown => {
         Object.assign(raw, found);
+        args.filter(isCallback).forEach((done) => raw.once?.('finish', done));
         try {
             write();
         } catch (err) {
@@ -210,7 +232,11 @@ function replaceAnswer(raw: NodeResponse, write: () => void): void {
         };
         return raw;
     };
-    Object.assign(raw, { writeHead: () => raw, write: () => true, end });
+    const swallow = (...args: unknown[]): true => {
+        args.filter(isCallback).forEach((done) => queueMicrotask(done));
+        return true;
+    };
+    Object.assign(raw, { writeHead: () => raw, write: swallow, end });
 }
 
 /** A hook can fail with the answer of another service, and Fastify copies its `headers` onto the reply: takes them back. */
@@ -235,7 +261,7 @@ function takeBack(reply: FastifyLikeReply, headers: unknown, before: Record<stri
  * step: a handler that does not return its `reply.send()` has two answers on the way, and the second one to fail would end
  * the process.
  */
-function sendAnswer(reply: FastifyLikeReply, raw: NodeResponse, payload: ErrorPayload, text: string): void {
+function sendAnswer(request: FastifyLikeRequest, reply: FastifyLikeReply, raw: NodeResponse, payload: ErrorPayload, text: string): void {
     const { send } = reply;
     const before = headersOf(reply);
     let said: Record<string, any> | undefined; // the headers when a hook has failed
@@ -249,16 +275,25 @@ function sendAnswer(reply: FastifyLikeReply, raw: NodeResponse, payload: ErrorPa
             headers[name] = ABANDONED_HEADERS.includes(name) ? before[name] : said?.[name] ?? headers[name];
         }
         headers['content-type'] = payload.contentType;
-        headers['content-length'] = new TextEncoder().encode(text).length;
+        headers['content-length'] = String(new TextEncoder().encode(text).length);
+        // As in any answer of Fastify, what `raw` does not have is on the reply, and goes with the status. A middleware that
+        // keeps the answer, to give it again to a client that tries again, reads it there.
+        const head: Record<string, any> = {};
         for (const [name, value] of Object.entries(headers)) {
-            try {
-                if (value === undefined) raw.removeHeader(name);
-                else raw.setHeader?.(name, value);
-            } catch {
-                // The failure was this header of a hook: Node refuses it. The others stay.
+            const isOnRaw = value === raw.getHeader?.(name);
+            reply.removeHeader?.(name);
+            raw.removeHeader(name); // before 5.12 Fastify leaves it there
+            // The failure can be this header of a hook, which Node refuses. The others stay.
+            if (value === undefined || !isSendableHeader(name, value, isHttp2(request))) continue;
+            if (isOnRaw) {
+                raw.setHeader?.(name, value);
+            } else {
+                reply.header(name, value);
+                head[name] = value;
             }
         }
-        raw.writeHead?.(payload.status);
+        forgetHead(request, raw);
+        raw.writeHead?.(payload.status, head);
         raw.end?.(text);
     };
 
@@ -284,7 +319,6 @@ function sendAnswer(reply: FastifyLikeReply, raw: NodeResponse, payload: ErrorPa
 /** Answers with the error, whoever found it */
 function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeReply, options: AdapterOptions): void {
     const { raw } = reply;
-    const isHttp2 = request.raw?.httpVersionMajor === 2;
     // As Node says it. @fastify/express gives the response a `headersSent` of its own, which tells whether Express has
     // answered: it is false when Fastify has, and already true while the hooks of `res.json()` run.
     const hasBegun: unknown = Reflect.get(Object(Object.getPrototypeOf(Object(raw))), 'headersSent', raw);
@@ -295,11 +329,11 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
             (request.id !== undefined ? String(request.id) : undefined),
         // `aborted` alone is not enough: a request whose body has been read is complete, and stays so.
         aborted: request.raw?.aborted || request.raw?.socket?.destroyed,
-        isHttp2,
+        isHttp2: isHttp2(request),
         status: (foreign) => statusOf(reply, foreign),
         getHeader: (name) => reply.getHeader?.(name),
-        // Fastify takes any header. In HTTP/1.1 Node looks at them when the answer leaves, and would throw.
-        getHeaders: () => (isHttp2 ? {} : headersOf(reply)),
+        // Fastify takes any header. Node looks at them when the answer leaves, and would throw.
+        getHeaders: () => headersOf(reply),
         removeHeader: (name) => {
             if (hasBegun === true || onTheWay.has(reply)) return;
             reply.removeHeader?.(name);
@@ -343,10 +377,13 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         reply.send(payload.body);
         return;
     }
-    // The one that a stream, or Express, has left there with the answer that was not given. It would pass for ours.
-    if (hasBegun === false) raw.removeHeader('content-type');
+    if (hasBegun === false) {
+        // The one that a stream, or Express, has left there with the answer that was not given. It would pass for ours.
+        raw.removeHeader('content-type');
+        forgetHead(request, raw);
+    }
     // The text as it is now: a `preSerialization` hook can add to the body what JSON cannot carry.
-    sendAnswer(reply, raw, payload, serialize(payload.body));
+    sendAnswer(request, reply, raw, payload, serialize(payload.body));
 }
 
 /**

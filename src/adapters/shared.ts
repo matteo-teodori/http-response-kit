@@ -175,20 +175,21 @@ function dropAbandonedHeaders(exchange: Exchange): void {
     drop(CACHE_POLICIES, isForbidding);
 }
 
-/** Whether node:http and Fetch accept the header: a token and a field value (RFC 9110 §5). */
-function isSendableHeader(name: string, value: unknown): boolean {
-    try {
-        return /^[\w!#$%&'*+.^`|~-]+$/.test(name) && /^[\t\x20-\x7e\x80-\xff]*$/.test(String(value));
-    } catch {
-        return false; // an object that no text can be made of, such as the `request.query` of Fastify
-    }
-}
-
 /**
  * The headers of an HTTP/1.1 connection (RFC 9113 §8.2.2). In HTTP/2 Node throws on them while it writes
  * the answer: no error handler sees that, and the process ends.
  */
 const CONNECTION_HEADERS = /^(connection|http2-settings|keep-alive|proxy-connection|te|transfer-encoding|upgrade)$/i;
+
+/** Whether node:http and Fetch accept the header: a token and a field value (RFC 9110 §5). HTTP/2 damages what is neither. */
+export function isSendableHeader(name: string, value: unknown, isHttp2?: boolean): boolean {
+    if (isHttp2 && (value === null || CONNECTION_HEADERS.test(name))) return false;
+    try {
+        return /^[\w!#$%&'*+.^`|~-]+$/.test(name) && /^[\t\x20-\x7e\x80-\xff]*$/.test(value as string);
+    } catch {
+        return false; // what no text can be made of, such as the `request.query` of Fastify, which has no prototype
+    }
+}
 
 /** For a kit without `onHookError`. Only the stack: an HTTP client's error also shows the request, token included. */
 const toConsole = (hook: string, cause: unknown): void =>
@@ -247,18 +248,15 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
     const delay = delayOf(error, exchange);
     dropAbandonedHeaders(exchange);
     const own = { ...error.getHeaders(), ...(delay !== undefined && { 'Retry-After': formatRetryAfter(delay) }) };
-    const reportDropped = (name: string): void =>
-        report('headers', new TypeError(`Header ${JSON.stringify(name)} cannot be sent and was dropped`));
-    const headers = Object.entries(own).filter(([name, value]) => {
-        if (isSendableHeader(name, value) && !(exchange.isHttp2 && CONNECTION_HEADERS.test(name))) return true;
+    const canLeave = ([name, value]: [string, unknown]): boolean => {
+        if (isSendableHeader(name, value, exchange.isHttp2)) return true;
         // A translated text is enough: Node would throw, and a 401 become its 500.
-        reportDropped(name);
+        report('headers', new TypeError(`Header ${JSON.stringify(name)} cannot be sent and was dropped`));
         return false;
-    });
-    for (const [name, value] of Object.entries(exchange.getHeaders?.() ?? {})) {
-        if (isSendableHeader(name, value)) continue;
-        exchange.removeHeader(name);
-        reportDropped(name);
+    };
+    const headers = Object.entries(own).filter(canLeave);
+    for (const header of Object.entries(exchange.getHeaders?.() ?? {})) {
+        if (!canLeave(header)) exchange.removeHeader(header[0]);
     }
 
     const isProblem = options.problem ?? format === 'problem';
