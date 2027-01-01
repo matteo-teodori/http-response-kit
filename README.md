@@ -463,8 +463,9 @@ HttpError.tooManyRequests('Slow down', 30).getHeaders(); // { 'Retry-After': '30
 
 Adapters set these headers automatically. One that Node cannot send, because a
 translated text has a character such as `’` or `€`, is dropped and reported to
-`onHookError`: the status and the other headers survive. So are `Upgrade` and `Connection` in
-HTTP/2, which does not have them. (CR, LF and NUL are refused when the error is created.)
+`onHookError`: the status and the other headers survive. So is one that you had already given
+to Fastify, which does not look at them, and so are `Upgrade` and `Connection` in HTTP/2, which
+does not have them. (CR, LF and NUL are refused when the error is created.)
 
 The headers that described the answer your handler did not finish, such as
 `Content-Encoding`, `ETag`, `X-Accel-Redirect` or a public `Cache-Control`, are removed. The

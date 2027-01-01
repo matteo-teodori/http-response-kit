@@ -61,6 +61,8 @@ export interface Exchange {
     /** Reads and removes a header already set on OUR response */
     getHeader(name: string): unknown;
     removeHeader(name: string): void;
+    /** All of them, where the framework has not looked whether they can be sent */
+    getHeaders?(): Record<string, unknown>;
     /** Whether the framework itself made this error, so that its status is for our client */
     isNative(error: ForeignError): boolean;
     /** The headers of a native error, where they are not in its `headers` */
@@ -174,8 +176,12 @@ function dropAbandonedHeaders(exchange: Exchange): void {
 }
 
 /** Whether node:http and Fetch accept the header: a token and a field value (RFC 9110 §5). */
-function isSendableHeader(name: string, value: string): boolean {
-    return /^[\w!#$%&'*+.^`|~-]+$/.test(name) && /^[\t\x20-\x7e\x80-\xff]*$/.test(value);
+function isSendableHeader(name: string, value: unknown): boolean {
+    try {
+        return /^[\w!#$%&'*+.^`|~-]+$/.test(name) && /^[\t\x20-\x7e\x80-\xff]*$/.test(String(value));
+    } catch {
+        return false; // an object that no text can be made of, such as the `request.query` of Fastify
+    }
 }
 
 /**
@@ -241,12 +247,19 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
     const delay = delayOf(error, exchange);
     dropAbandonedHeaders(exchange);
     const own = { ...error.getHeaders(), ...(delay !== undefined && { 'Retry-After': formatRetryAfter(delay) }) };
+    const reportDropped = (name: string): void =>
+        report('headers', new TypeError(`Header ${JSON.stringify(name)} cannot be sent and was dropped`));
     const headers = Object.entries(own).filter(([name, value]) => {
         if (isSendableHeader(name, value) && !(exchange.isHttp2 && CONNECTION_HEADERS.test(name))) return true;
         // A translated text is enough: Node would throw, and a 401 become its 500.
-        report('headers', new TypeError(`Header ${JSON.stringify(name)} cannot be sent and was dropped`));
+        reportDropped(name);
         return false;
     });
+    for (const [name, value] of Object.entries(exchange.getHeaders?.() ?? {})) {
+        if (isSendableHeader(name, value)) continue;
+        exchange.removeHeader(name);
+        reportDropped(name);
+    }
 
     const isProblem = options.problem ?? format === 'problem';
     const output = {

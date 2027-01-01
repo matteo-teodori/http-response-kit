@@ -298,6 +298,8 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         isHttp2,
         status: (foreign) => statusOf(reply, foreign),
         getHeader: (name) => reply.getHeader?.(name),
+        // Fastify takes any header. In HTTP/1.1 Node looks at them when the answer leaves, and would throw.
+        getHeaders: () => (isHttp2 ? {} : headersOf(reply)),
         removeHeader: (name) => {
             if (hasBegun === true || onTheWay.has(reply)) return;
             reply.removeHeader?.(name);

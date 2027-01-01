@@ -1076,6 +1076,16 @@ describe('over HTTP/2', () => {
         await vi.waitFor(() => { expect(closed).toHaveBeenCalledTimes(4); });
     });
 
+    it('fastify 5: a header that only HTTP/1.1 refuses stays, and is not reported', async () => {
+        const app = Fastify({ http2: true });
+        app.setErrorHandler(createApi({ onHookError }).fastify.errorHandler(quiet));
+        app.get('/', async (_request, reply) => { reply.header('x-name', 'Łukasz'); throw HttpError.notFound('No such order'); });
+        app.addHook('onSend', async (_request, reply) => { expect(reply.getHeader('x-name')).toBe('Łukasz'); });
+        await app.ready();
+        expect(await ask(app.server)).toMatchObject({ status: 404, text: expect.stringContaining('No such order') });
+        expect(onHookError).not.toHaveBeenCalled();
+    });
+
     it('fastify 5: half an answer does not look whole', async () => {
         const app = Fastify({ http2: true });
         app.setErrorHandler(createApi().fastify.errorHandler(quiet));
@@ -1374,6 +1384,24 @@ describe('fastify 5: an answer that a hook refuses', () => {
         }
         process.off('unhandledRejection', unhandled);
         expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it('and an error leaves without such a header, which is reported, also where a hook calls back and nobody would catch what Node throws', async () => {
+        const onHookError = vi.fn();
+        const app = Fastify();
+        app.setErrorHandler(createApi({ onHookError }).fastify.errorHandler(quiet));
+        app.addHook('onSend', (_request, _reply, payload, done) => { setImmediate(done, null, payload); });
+        app.get('/', async (_request, reply) => {
+            reply.headers({ 'access-control-allow-origin': '*', 'x-name': 'Łukasz', 'x user': '1', 'x-query': Object.create(null), link: ['</a>', '</Ł>'], 'set-cookie': ['a=1', 'b=2'], age: 7 });
+            throw HttpError.notFound('No such order');
+        });
+        const uncaught = watchUncaught();
+        await app.ready();
+        const res = await (await serve((req, res) => { app.routing(req, res); }))('/');
+        expect(res).toMatchObject({ status: 404, json: { error: { message: 'No such order' } } });
+        expect(['access-control-allow-origin', 'x-name', 'x-query', 'link', 'set-cookie', 'age'].map((name) => res.headers.get(name))).toEqual(['*', null, null, null, 'a=1, b=2', '7']);
+        expect(onHookError.mock.calls).toEqual(['x-name', 'x user', 'x-query', 'link'].map((name) => ['headers', new TypeError(`Header "${name}" cannot be sent and was dropped`)]));
+        expect(uncaught.mock.calls).toEqual([]);
     });
 
     it.each<[string, FastifyServerOptions, ((reply: FastifyReply) => void)?]>([
