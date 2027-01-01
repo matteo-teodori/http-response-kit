@@ -465,7 +465,10 @@ Adapters set these headers automatically. One that cannot be sent as it is, beca
 translated text has a character such as `’` or `€`, is dropped and reported to
 `onHookError`: the status and the other headers survive. So is one that you had already given
 to Fastify, which does not look at them, and so are `Upgrade` and `Connection` in HTTP/2, which
-does not have them. (CR, LF and NUL are refused when the error is created.)
+does not have them. An error that passes on the headers of another service also loses its
+`Content-Encoding`, `Content-Length`, `Transfer-Encoding` and `Trailer`, and a `Content-Type`
+that is not JSON, because the body is ours. (CR, LF and NUL are refused when the error is
+created.)
 
 The headers that described the answer your handler did not finish, such as
 `Content-Encoding`, `ETag`, `X-Accel-Redirect` or a public `Cache-Control`, are removed. The
@@ -622,8 +625,7 @@ promise or an error with a cycle in it, the kit falls back to safe defaults (a f
 never turns a 404 into a 500) and reports via `onHookError`. The same goes for an adapter's
 `onError` that throws or rejects. `onHookError` is also told when something had to be left
 out of an error's answer: a header that cannot be sent, or data that JSON cannot carry. (A
-BigInt in its `metadata` is sent as a decimal string; a member with a cycle in it is dropped.
-Of a header that an `onSend` hook of Fastify adds to our answer, only Fastify's log tells.)
+BigInt in its `metadata` is sent as a decimal string; a member with a cycle in it is dropped.)
 Without it, a failing `onError` and a dropped header go to `console.error`.
 
 `responseTransformer` receives a copy of the plain objects and arrays in the
