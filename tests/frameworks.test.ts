@@ -18,7 +18,7 @@ import rateLimit from '@fastify/rate-limit';
 import { bodyParser } from '@koa/bodyparser';
 import express from 'express';
 import createError from 'http-errors';
-import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions, type onSendAsyncHookHandler, type onSendHookHandler } from 'fastify';
+import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions, type onSendAsyncHookHandler, type onSendHookHandler, type preHandlerHookHandler } from 'fastify';
 import { Hono } from 'hono';
 import { bearerAuth } from 'hono/bearer-auth';
 import { bodyLimit } from 'hono/body-limit';
@@ -981,12 +981,12 @@ describe('a client that hangs up is a 400, not our 502', () => {
 
 describe('over HTTP/2', () => {
     /** One request over HTTP/2. `code` is the one that the stream was closed with. */
-    const ask = async (server: http2.Http2Server): Promise<{ status: number | undefined; text: string; code: number }> => {
+    const ask = async (server: http2.Http2Server, method = 'GET'): Promise<{ status: number | undefined; text: string; code: number }> => {
         await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
         onTestFinished(() => { server.close(); });
         const client = http2.connect(`http://127.0.0.1:${(server.address() as { port: number }).port}`);
         onTestFinished(() => { client.destroy(); });
-        const stream = client.request({ ':path': '/' });
+        const stream = client.request({ ':path': '/', ':method': method });
         let status: number | undefined;
         let text = '';
         stream.on('response', (headers) => { status = headers[':status']; });
@@ -1031,6 +1031,16 @@ describe('over HTTP/2', () => {
         await app.ready();
         expect(await ask(app.server)).toMatchObject({ status: 200, text: 'half', code: http2.constants.NGHTTP2_INTERNAL_ERROR });
         expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it('fastify 5: who waits for the end of an answer to a HEAD hears of it', async () => {
+        const app = Fastify({ http2: true });
+        const closed = gate();
+        app.setErrorHandler(createApi().fastify.errorHandler(quiet));
+        app.get('/', async (_request, reply) => { reply.raw.on('close', closed.open).write('half'); await settle(); throw HttpError.badGateway(); });
+        await app.ready();
+        expect(await ask(app.server, 'HEAD')).toMatchObject({ status: 200, code: http2.constants.NGHTTP2_NO_ERROR });
+        await closed.opened;
     });
 
     it.each([['koa 2', Koa2], ['koa 3', Koa]])('%s: the same, and half an answer does not look whole', async (_name, App) => {
@@ -1309,6 +1319,7 @@ describe('fastify 5: an error that comes when the answer has begun', () => {
         ['without a hook'],
         ['with one that waits, as that of a session', (_request, _reply, payload, done) => { setTimeout(done, 1, null, payload); }],
         ['with one that makes a stream of a text', (_request, _reply, payload, done) => { done(null, typeof payload === 'string' ? Readable.from([payload]) : payload); }],
+        ['with one that does so and wants a text', (_request, _reply, payload, done) => { if (payload === undefined) done(new TypeError('no text')); else done(null, typeof payload === 'string' ? Readable.from([payload]) : payload); }],
     ];
     it.each(hooks.flatMap(([what, hook]) => [['Fastify', what, hook] as const, ['`@fastify/express`', what, hook] as const]))('cuts it: in %s, %s', async (host, _what, hook) => {
         const clientErrorHandler = vi.fn();
@@ -1318,44 +1329,81 @@ describe('fastify 5: an error that comes when the answer has begun', () => {
             app.addHook('onRequest', async (_request, reply) => { Object.defineProperty(reply.raw, 'headersSent', { get: () => false, configurable: true }); });
         }
         app.get('/raw', async (_request, reply) => { reply.raw.write('half'); throw HttpError.badGateway(); });
+        // The commonest mistake: it is too late for a status.
+        app.get('/status', async (_request, reply) => { reply.raw.write('half'); reply.raw.writeHead(500); });
         const rows = async function* () { yield 'id;name\n'; await settle(); throw new Error('the upstream is gone'); };
         app.get('/stream', async (_request, reply) => reply.send(Readable.from(rows())));
         app.get('/file', async (_request, reply) => reply.header('Content-Disposition', 'attachment').send(Readable.from(rows())));
         const uncaught = watchUncaught();
         const address = await app.listen({ port: 0, host: '127.0.0.1' });
         onTestFinished(() => app.close());
-        for (const path of ['/raw', '/stream', '/file']) {
+        for (const path of ['/raw', '/status', '/stream', '/file']) {
             await expect(fetch(address + path, { signal: AbortSignal.timeout(10_000) }).then((res) => res.text()), path).rejects.toThrow(/terminated|fetch failed/);
         }
+        await expect(fetch(`${address}/raw`, { method: 'HEAD', signal: AbortSignal.timeout(10_000) })).rejects.toThrow('fetch failed');
+        await expect(app.inject('/status')).rejects.toThrow('response destroyed before completion'); // a test sees it too
         await new Promise((resolve) => setTimeout(resolve, 20)); // for what the hooks still do
         expect(uncaught.mock.calls).toEqual([]);
         expect(clientErrorHandler).not.toHaveBeenCalled(); // it was not the client
     });
 
-    it('leaves it alone when the error is only that Fastify has tried to send a second one', async () => {
+    it('also when there was a second one, and the hooks fail on both', async () => {
+        const app = start(async () => { await settle(); throw new Error('the store is down'); });
+        // It calls back after its answer, so the handler runs as well.
+        const preHandler: preHandlerHookHandler = (_request, reply, done) => { reply.code(401).send('no'); done(); };
+        app.get('/', { preHandler }, async (_request, reply) => { reply.raw.write('half'); reply.raw.writeHead(500); });
+        const uncaught = watchUncaught();
+        await app.ready();
+        const send = await serve((req, res) => { app.routing(req, res); });
+        await expect(send('/', { signal: AbortSignal.timeout(10_000) })).rejects.toThrow(/terminated|fetch failed/);
+        for (let i = 0; i < 10; i++) await settle(); // for the other one
+        expect(uncaught.mock.calls).toEqual([]);
+    });
+
+    it('at once: a hook that never calls back does not keep it open', async () => {
+        const app = start(() => undefined);
+        app.get('/', async (_request, reply) => { reply.raw.write('half'); throw HttpError.badGateway(); });
+        await app.ready();
+        const send = await serve((req, res) => { app.routing(req, res); });
+        await expect(send('/', { signal: AbortSignal.timeout(10_000) })).rejects.toThrow(/terminated|fetch failed/);
+    });
+
+    it.each([['a stream', Readable.from], ['a web stream', ReadableStream.from]])('leaves it the time of the hooks when Fastify has only tried to send a second one: %s', async (_what, from) => {
         const [begun, done] = [gate(), gate()];
+        let empty = 0;
         const app = start(async (_request: unknown, _reply: unknown, payload: unknown) => {
-            if (payload === undefined) await begun.opened; // what Fastify sends for a handler that does not return its `reply.send()`
-            if (typeof payload === 'string') await done.opened;
-            return payload;
+            if (payload !== undefined) return payload;
+            // What Fastify sends for a handler that does not return its `reply.send()`.
+            await (empty++ === 0 ? begun : done).opened;
+            return 'nothing';
         });
         app.get('/', async (_request, reply) => {
-            const parts = async function* () { yield 'first,'; begun.open(); await settle(); yield 'last'; setImmediate(done.open); };
-            reply.send(Readable.from(parts()));
+            const parts = async function* () { yield Buffer.from('first,'); begun.open(); await settle(); yield Buffer.from('last'); setImmediate(done.open); };
+            reply.send(from(parts()));
         });
+        const uncaught = watchUncaught();
         await app.ready();
         expect(await (await serve((req, res) => { app.routing(req, res); }))('/')).toMatchObject({ status: 200, text: 'first,last' });
+        for (let i = 0; i < 5; i++) await settle(); // for the second one
+        expect([empty, uncaught.mock.calls]).toEqual([2, []]);
     });
 
     it('nor cuts an answer that has ended, of which a part can still be on its way', async () => {
+        const done = gate();
         const app = start(async (_request: unknown, _reply: unknown, payload: unknown) => {
-            await settle();
-            if (payload === undefined) throw new Error('the store is down'); // for the second one
-            return payload;
+            if (payload !== '{}') await settle();
+            if (payload !== undefined) return payload;
+            await done.opened;
+            throw new Error('the store is down'); // for the second one
         });
-        app.get('/', async (_request, reply) => { reply.send('x'.repeat(20_000_000)); });
+        const big = 'x'.repeat(20_000_000);
+        app.get('/sent', async (_request, reply) => { reply.send(big); done.open(); });
+        // Fastify cannot send the second one, and this one ends before the hooks do.
+        app.get('/by-hand', async (_request, reply) => { reply.raw.write('x'); setImmediate(() => { reply.raw.end(big); done.open(); }); return {}; });
         await app.ready();
-        expect((await (await serve((req, res) => { app.routing(req, res); }))('/')).text).toHaveLength(20_000_000);
+        const send = await serve((req, res) => { app.routing(req, res); });
+        expect((await send('/sent')).text).toHaveLength(20_000_000);
+        expect((await send('/by-hand')).text).toHaveLength(20_000_001);
     });
 });
 

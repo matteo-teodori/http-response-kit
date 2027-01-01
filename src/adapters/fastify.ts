@@ -142,10 +142,14 @@ function statusOf(reply: FastifyLikeReply, error: ForeignError): number | undefi
     return [status, statusCode, 500].some((code) => Number(code) === reply.statusCode) ? undefined : reply.statusCode;
 }
 
+/** Makes `raw` write nothing, whatever it is told to write from now on. */
+function silence(raw: NonNullable<FastifyLikeReply['raw']>): typeof raw {
+    return Object.assign(raw, { writeHead: () => raw, write: () => true, end: () => raw });
+}
+
 /** Makes the next answer that `raw` is told to write the one that `write` writes, and those after it nothing. */
 function replaceAnswer(raw: NonNullable<FastifyLikeReply['raw']>, write: () => void): void {
     const original = { writeHead: raw.writeHead, write: raw.write, end: raw.end };
-    const nothing = { writeHead: () => raw, write: () => true, end: () => raw };
     const end = () => {
         Object.assign(raw, original);
         try {
@@ -155,9 +159,9 @@ function replaceAnswer(raw: NonNullable<FastifyLikeReply['raw']>, write: () => v
             raw.destroy?.(err as Error);
         }
         // Nor may an answer that fails after it cut it: Fastify destroys the response then.
-        return Object.assign(raw, nothing, { destroy: () => raw });
+        return Object.assign(silence(raw), { destroy: () => raw });
     };
-    Object.assign(raw, nothing, { end });
+    Object.assign(silence(raw), { end });
 }
 
 /** The headers of the reply as they are now. Without a prototype: one can be called `constructor`. */
@@ -227,10 +231,28 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         return;
     }
 
-    // An error added to what has left would make a corrupt body that looks complete: cut it, unless it has ended. (In
-    // HTTP/2 that takes an error.) Not for a second answer, whose headers Fastify could not write: the first one is fine.
-    if (raw && hasBegun === true && !raw.writableEnded && !/HEADERS_SENT$/.test(String(Object(error).code))) {
-        raw.destroy?.(isHttp2 ? new Error('The answer was cut') : undefined);
+    if (raw && hasBegun === true && !raw.writableEnded) {
+        // An error added to what has left would make a corrupt body that looks complete: cut it. In HTTP/2 that takes an
+        // error. A HEAD has no body to cut, and there Node tells nobody that its answer is over before it is ended.
+        const cut = (): void => {
+            if (isHttp2 && request.method === 'HEAD') raw.end?.('');
+            else raw.destroy?.(isHttp2 ? new Error('The answer was cut') : undefined);
+        };
+        if (!/HEADERS_SENT$/.test(String(Object(error).code))) {
+            cut();
+            return;
+        }
+        // Fastify fails with this one too, when it tries to send a second answer, and the first one is fine: that has the
+        // time of the hooks to end. Then Fastify would throw again, also where nobody catches.
+        const stop = raw.writeHead = () => {
+            if (!raw.writableEnded) cut();
+            return silence(raw);
+        };
+        reply.send = (body) => {
+            stop();
+            return send.call(reply, hookFailed(body));
+        };
+        send.call(reply, undefined);
         return;
     }
 

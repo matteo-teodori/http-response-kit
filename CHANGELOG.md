@@ -115,7 +115,7 @@ The text of an error that declares itself a 4xx, or public with `expose: true`, 
 - In CommonJS the entries of the package share one core, where each had a copy of its own: the `HttpError` that an adapter makes is an `instanceof` the one that you import.
 - `getConfig()` is a snapshot, as documented: changing its `customMessages` changed the kit.
 - Koa: an error after the first bytes cuts the answer instead of being appended to it, and an error after `ctx.respond = false` is answered, as Koa itself does.
-- Fastify: an error after the first bytes cuts the answer at once. With a hook that waits, such as that of a session, it ended the process.
+- Fastify: an error after the first bytes cuts the answer. With a hook that waits, such as that of a session, it ended the process, and so did a status or a header that comes too late (`ERR_HTTP_HEADERS_SENT`).
 - A copy of an `HttpError`, as in `throw { ...err, requestId }`, is an unknown error: a 500 that is logged. The error handler itself failed on it.
 - An entity given to `additionalFields`, or as `pagination` on a camelCase kit, shows only what its `toJSON()` gives.
 - A catalog factory honours `options.message`. An extension called `constructor` is sent.
