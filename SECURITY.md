@@ -19,7 +19,9 @@ You can expect an acknowledgement within 72 hours and a coordinated disclosure t
 - **The status, text or headers of an upstream are not passed on.** An error that is not ours keeps its status only with proof that it was made for our client; in doubt it is a 500. The text of a failed system call stays hidden even then: it names paths and addresses.
 - Stack traces and cause chains, which contain the original message, are serialized **only** in development mode or on an explicit `includeStack: true`. The mode is read at run time, so a bundler cannot turn it on.
 - Core response fields (`success`, `status_code`, ...) are protected from override via `additionalFields`, in both casings.
-- A failing hook, header or value never replaces the answer, and never ends the process. One case is Fastify's own, and no error handler sees it: where an `onSend` hook calls back later, such as that of a session, an answer of yours that cannot be sent, for a header that Node refuses for instance, ends the process.
+- A failing hook, header or value never replaces the answer, and never ends the process. Two cases are left, both on Fastify:
+  - Where an `onSend` or `preSerialization` hook calls back later, such as that of a session, an answer that cannot be sent, for a header that Node refuses for instance, ends the process. So does a trailer that Node refuses. That is Fastify's own, and no error handler sees it.
+  - A hook that puts back in `onSend` a method of `reply.raw` that it had wrapped before, such as `end()`, takes our answer away when another hook fails, and the client can get the text of that failure. Leave the wrapper there, and let it call through.
 
 What it leaves to you:
 
