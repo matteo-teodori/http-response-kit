@@ -92,6 +92,8 @@ export function honoErrorHandler(options: AdapterOptions = {}) {
             abortReason: signal?.reason,
             isHttp2: incoming?.httpVersionMajor === 2,
             getHeader: (name) => c.res?.headers.get(name),
+            // Fetch takes some that Node, where there is one, refuses when the answer leaves: a `Keep-Alive` in HTTP/2.
+            getHeaders: () => Object.fromEntries((incoming && c.res?.headers.entries?.()) ?? []),
             removeHeader: (name) => c.header?.(name, undefined),
             // An HTTPException, recognized as Hono's own handler does. Its headers are in its `res`.
             isNative: ({ getResponse }) => typeof getResponse === 'function',

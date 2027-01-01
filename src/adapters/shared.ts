@@ -61,8 +61,9 @@ export interface Exchange {
     /** Reads and removes a header already set on OUR response */
     getHeader(name: string): unknown;
     removeHeader(name: string): void;
-    /** All of them, where the framework has not looked whether they can be sent */
+    /** All of them, where nobody has looked yet whether Node will send them, and how to set one again */
     getHeaders?(): Record<string, unknown>;
+    setHeader?(name: string, value: any): unknown;
     /** Whether the framework itself made this error, so that its status is for our client */
     isNative(error: ForeignError): boolean;
     /** The headers of a native error, where they are not in its `headers` */
@@ -77,6 +78,10 @@ export interface ErrorPayload {
     headers: Record<string, string>;
     contentType: string;
     body: ErrorResponse | ProblemDetails;
+    /** What can be sent of a header, if anything. What cannot is reported. */
+    keep(name: string, value: unknown): any;
+    /** Tells `onHookError` that a header had to be left out */
+    report(cause: unknown): void;
 }
 
 /**
@@ -175,6 +180,17 @@ function dropAbandonedHeaders(exchange: Exchange): void {
     drop(CACHE_POLICIES, isForbidding);
 }
 
+/** One JSON type with its parameters, well formed: of two, which `fetch` joins with a comma, a browser can take the other. */
+const isJsonType = (value: unknown): boolean =>
+    typeof value === 'string' && /^[\w.+-]+\/([\w.+-]+\+)?json( *; *[\w.-]+=([\w.+-]+|"[^"\\]*"))*$/i.test(value);
+
+/**
+ * What an error cannot say of its body, because we write it. The headers of an upstream, passed on, would make it unreadable
+ * or, with the type of a page, run what a user has written in it.
+ */
+const isOfAnotherBody = (name: string, value: unknown): boolean =>
+    /^(content-encoding|content-length|trailer|transfer-encoding)$/i.test(name) || (/^content-type$/i.test(name) && !isJsonType(value));
+
 /**
  * The headers of an HTTP/1.1 connection (RFC 9113 §8.2.2). In HTTP/2 Node throws on them while it writes
  * the answer: no error handler sees that, and the process ends.
@@ -182,12 +198,21 @@ function dropAbandonedHeaders(exchange: Exchange): void {
 const CONNECTION_HEADERS = /^(connection|http2-settings|keep-alive|proxy-connection|te|transfer-encoding|upgrade)$/i;
 
 /** Whether node:http and Fetch accept the header: a token and a field value (RFC 9110 §5). HTTP/2 damages what is neither. */
-export function isSendableHeader(name: string, value: unknown, isHttp2?: boolean): boolean {
-    if (isHttp2 && (value === null || CONNECTION_HEADERS.test(name))) return false;
+function isSendable(name: string, value: unknown, isHttp2?: boolean): boolean {
+    if (value === undefined || (isHttp2 && (value === null || CONNECTION_HEADERS.test(name)))) return false;
     try {
         return /^[\w!#$%&'*+.^`|~-]+$/.test(name) && /^[\t\x20-\x7e\x80-\xff]*$/.test(value as string);
     } catch {
         return false; // what no text can be made of, such as the `request.query` of Fastify, which has no prototype
+    }
+}
+
+/** The values of a header. Of a list, such as that of the cookies, each one is a header of its own. */
+function valuesOf(value: unknown): unknown[] {
+    try {
+        return Array.isArray(value) ? value : [value];
+    } catch {
+        return [value]; // a revoked Proxy
     }
 }
 
@@ -248,15 +273,29 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
     const delay = delayOf(error, exchange);
     dropAbandonedHeaders(exchange);
     const own = { ...error.getHeaders(), ...(delay !== undefined && { 'Retry-After': formatRetryAfter(delay) }) };
-    const canLeave = ([name, value]: [string, unknown]): boolean => {
-        if (isSendableHeader(name, value, exchange.isHttp2)) return true;
+    const reportDropped = (name: string, what = 'Header'): void =>
+        report('headers', new TypeError(`${what} ${JSON.stringify(name)} cannot be sent and was dropped`));
+    const keep = (name: string, value: unknown): any => {
+        const values = valuesOf(value);
+        const kept = values.filter((one) => isSendable(name, one, exchange.isHttp2));
+        if (kept.length === values.length) return value;
         // A translated text is enough: Node would throw, and a 401 become its 500.
-        report('headers', new TypeError(`Header ${JSON.stringify(name)} cannot be sent and was dropped`));
-        return false;
+        reportDropped(name, kept.length > 0 ? 'A value of header' : 'Header');
+        return kept.length > 0 ? kept : undefined;
     };
-    const headers = Object.entries(own).filter(canLeave);
-    for (const header of Object.entries(exchange.getHeaders?.() ?? {})) {
-        if (!canLeave(header)) exchange.removeHeader(header[0]);
+    const headers: [name: string, value: string][] = [];
+    for (const [name, value] of Object.entries(own)) {
+        const kept = keep(name, value);
+        if (kept === undefined) continue;
+        if (isOfAnotherBody(name, kept)) reportDropped(name);
+        else headers.push([name, kept]);
+    }
+    for (const [name, value] of Object.entries(exchange.getHeaders?.() ?? {})) {
+        if (name === ':status') continue; // in HTTP/2 Node puts it among them
+        const kept = keep(name, value);
+        if (kept === value) continue;
+        exchange.removeHeader(name);
+        if (kept !== undefined) exchange.setHeader?.(name, kept);
     }
 
     const isProblem = options.problem ?? format === 'problem';
@@ -271,6 +310,8 @@ export function buildErrorPayload(err: unknown, exchange: Exchange, options: Ada
         headers: Object.fromEntries(headers),
         contentType: isProblem ? PROBLEM_CONTENT_TYPE : 'application/json; charset=utf-8',
         body: isProblem ? kit.problem(error, output) : kit.error(error, { ...output, retryAfter: delay }),
+        keep,
+        report: (cause) => report('headers', cause),
     };
 }
 

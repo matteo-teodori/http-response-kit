@@ -235,18 +235,41 @@ describe.each(Object.entries(frameworks))('%s', (name, start) => {
 
     it('keeps the status when a header cannot be sent: that header is dropped and reported', async () => {
         const onHookError = vi.fn();
-        const headers = { 'WWW-Authenticate': 'Bearer', 'X-Reason': 'L’utente non esiste', 'X Y': 'v' };
+        const ofAnotherBody = { 'Content-Encoding': 'gzip', 'content-length': '5', 'Transfer-Encoding': 'chunked', Trailer: 'x-sum', 'Content-Type': 'text/html' };
+        const headers = { 'WWW-Authenticate': 'Bearer', 'X-Reason': 'L’utente non esiste', 'X Y': 'v', ...ofAnotherBody };
         const send = await start({ config: { onHookError }, fail: () => { throw new HttpError(401, { message: 'Who are you?', headers }); } });
         const res = await send('/fail');
         expect(res).toMatchObject({ status: 401, json: { error: { message: 'Who are you?' } } });
         expect(res.headers.get('www-authenticate')).toBe('Bearer');
-        expect(res.headers.get('x-reason')).toBeNull();
-        expect(onHookError.mock.calls.map(([source]) => source)).toEqual(['headers', 'headers']);
+        expect(['x-reason', 'content-encoding', 'trailer', 'content-type'].map((name) => res.headers.get(name))).toEqual([null, null, null, 'application/json; charset=utf-8']);
+        expect(onHookError.mock.calls).toEqual(Object.keys(headers).slice(1).map((name) => ['headers', new TypeError(`Header "${name}" cannot be sent and was dropped`)]));
+        onHookError.mockClear();
 
         const foreign = createError(401, 'Who are you?', { headers: { 'WWW-Authenticate': 'Bearer error_description="L’utente non esiste"' } });
         const sendForeign = await start({ config: { onHookError }, fail: () => { throw foreign; } });
         expect((await sendForeign('/fail')).status).toBe(401);
-        expect(onHookError).toHaveBeenCalledTimes(3);
+        expect(onHookError).toHaveBeenCalledTimes(1);
+    });
+
+    it('but an error can have a JSON type of its own: one, and well formed', async () => {
+        const onHookError = vi.fn();
+        // Of two types, which `fetch` joins like this, some browsers take the last and some the first. Express fails on the lone `;`.
+        for (const type of ['application/json; charset=utf-8, text/html', 'application/json;, text/html', 'text/html, application/json', 'text/html; x=json', 'application/json;', 'application/json-seq']) {
+            const send = await start({ config: { onHookError }, fail: () => { throw new HttpError(409, { headers: { 'Content-Type': type } }); } });
+            const res = await send('/fail');
+            expect([res.status, res.headers.get('content-type')], type).toEqual([409, 'application/json; charset=utf-8']);
+        }
+        // A subclass can give anything. Of a list Express 5 makes `text/html`.
+        class Listed extends HttpError { override getHeaders() { return { 'Content-Type': ['application/json'] } as never; } }
+        const sendListed = await start({ config: { onHookError }, fail: () => { throw new Listed(409); } });
+        expect((await sendListed('/fail')).headers.get('content-type')).toBe('application/json; charset=utf-8');
+        expect(onHookError).toHaveBeenCalledTimes(7);
+        onHookError.mockClear();
+        for (const type of ['application/vnd.api+json; ext="https://a/b, https://a/c"', 'application/json;odata.metadata=minimal', 'Application/JSON']) {
+            const send = await start({ config: { onHookError }, fail: () => { throw new HttpError(409, { headers: { 'content-type': type } }); } });
+            expect((await send('/fail')).headers.get('content-type')?.toLowerCase().split(';')[0]).toBe(type.toLowerCase().split(';')[0]); // Express writes it anew
+        }
+        expect(onHookError).not.toHaveBeenCalled();
     });
 
     it('drops a header when Node would refuse it, and only then', async () => {
@@ -1094,8 +1117,28 @@ describe('over HTTP/2', () => {
         expect(JSON.parse(text)).toMatchObject({ success: false, status_code: status });
         expect(headers).toMatchObject({ 'x-ok': '1', 'content-length': String(text.length) });
         expect(headers).not.toHaveProperty('x-name');
-        const dropped = hook === 'onSend' ? [] : Object.keys(given).map((name) => ['headers', new TypeError(`Header "${name}" cannot be sent and was dropped`)]);
-        expect(onHookError.mock.calls).toEqual(dropped);
+        expect(onHookError.mock.calls).toEqual(Object.keys(given).map((name) => ['headers', new TypeError(`Header "${name}" cannot be sent and was dropped`)]));
+        expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it('fastify 5: an error arrives, without its other headers, when Node has a reason of its own to refuse one', async () => {
+        const app = Fastify({ http2: true });
+        app.setErrorHandler(createApi({ onHookError }).fastify.errorHandler(quiet));
+        app.get('/', async (_request, reply) => {
+            reply.raw.setHeader('x-raw', '1');
+            reply.headers({ 'x-reply': '1', 'content-language': ['it', 'en'] }); // HTTP/2 allows one value there
+            throw new HttpError(409);
+        });
+        const left = vi.fn();
+        app.addHook('onResponse', async (_request, reply) => { left(reply.getHeaders()); });
+        await app.ready();
+        const { headers, text, ...rest } = await ask(app.server);
+        expect(rest).toEqual({ status: 409, code: 0 });
+        expect(JSON.parse(text)).toMatchObject({ success: false, status_code: 409 });
+        const ours = { 'content-type': 'application/json; charset=utf-8', 'content-length': String(text.length) };
+        expect(Object.fromEntries(Object.entries(headers))).toEqual({ ':status': 409, date: expect.any(String), ...ours });
+        expect(onHookError.mock.calls).toEqual([['headers', expect.objectContaining({ code: 'ERR_HTTP2_HEADER_SINGLE_VALUE' })]]);
+        await vi.waitFor(() => { expect(left.mock.calls).toEqual([[{ ':status': 409, ...ours }]]); });
         expect(unhandled).not.toHaveBeenCalled();
     });
 
@@ -1127,18 +1170,54 @@ describe('over HTTP/2', () => {
             return http2.createServer(app.callback());
         };
         expect(await ask(start(() => undefined))).toMatchObject({ status: 426, code: 0 });
-        expect((await ask(start((ctx) => { ctx.res.write('half'); }))).code).toBe(http2.constants.NGHTTP2_INTERNAL_ERROR);
+        // So do those that were already set, such as the headers of another service.
+        onHookError.mockClear();
+        expect(await ask(start((ctx) => {
+            ctx.set({ 'Keep-Alive': 'timeout=5', 'X-Name': 'Łukasz', 'X-Ok': '1' });
+            ctx.set('Set-Cookie', ['a=1', 'b=Łódź']);
+            try { ctx.res.writeHead(200); } catch { /* and now `:status` is among them */ }
+        }))).toMatchObject({ status: 426, code: 0, headers: { 'x-ok': '1', 'set-cookie': ['a=1'] } });
+        expect(onHookError.mock.calls.slice(ofConnection.length).map(([, error]) => (error as Error).message)).toEqual([
+            'Header "keep-alive" cannot be sent and was dropped', 'Header "x-name" cannot be sent and was dropped', 'A value of header "set-cookie" cannot be sent and was dropped',
+        ]);
+        onHookError.mockClear();
+        expect((await ask(start((ctx) => { ctx.set('X-Name', 'Łukasz'); ctx.res.write('half'); }))).code).toBe(http2.constants.NGHTTP2_INTERNAL_ERROR);
+        expect(onHookError).toHaveBeenCalledTimes(ofConnection.length); // that header has left
         expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it('koa 3: a type that the handler had set as a list does not stop ours', async () => {
+        const app = new Koa();
+        app.use(createApi({ onHookError }).koa.errorHandler(quiet));
+        app.use((ctx) => { ctx.res.setHeader('Content-Type', ['text/html']); throw HttpError.conflict(); });
+        const res = await (await serve(app.callback()))('/');
+        expect([res.status, res.headers.get('content-type')]).toEqual([409, 'application/json; charset=utf-8']);
+    });
+
+    it('koa 3: but in HTTP/1.1 Node has already looked at what was set, and sends it', async () => {
+        const app = new Koa();
+        app.use(createApi({ onHookError }).koa.errorHandler(quiet));
+        app.use((ctx) => { ctx.set('Set-Cookie', ['a=1', undefined as never]); throw HttpError.conflict(); });
+        const res = await (await serve(app.callback()))('/');
+        expect([res.status, res.headers.getSetCookie()[0]]).toEqual([409, 'a=1']);
+        expect(onHookError).not.toHaveBeenCalled();
     });
 
     it('hono 5: the platform tells, on Node, which protocol it is', async () => {
         const app = new Hono();
         app.onError(createApi({ onHookError }).hono.errorHandler(quiet));
         app.get('/', () => { throw upgrade(); });
-        const headers = async (httpVersionMajor: number) => (await app.request('/', {}, { incoming: { httpVersionMajor } })).headers;
-        expect((await headers(1)).get('upgrade')).toBe('websocket');
-        expect((await headers(2)).get('upgrade')).toBeNull();
-        expect((await headers(2)).get('x-keep')).toBe('yes');
+        app.get('/set', (c) => { c.header('keep-alive', 'timeout=5'); c.header('x-name', 'a\u0001b'); c.header('x-ok', '1'); throw HttpError.notFound(); }); // Fetch takes them all
+        const headers = async (url: string, names: string[], httpVersionMajor: number) => {
+            const res = await app.request(url, {}, { incoming: { httpVersionMajor } });
+            return names.map((name) => res.headers.get(name));
+        };
+        // A Worker has no Node behind it, and sends what Fetch has taken.
+        expect((await app.request('/set')).headers.get('x-name')).toBe('a\u0001b');
+        expect(await headers('/', ['upgrade', 'x-keep'], 1)).toEqual(['websocket', 'yes']);
+        expect(await headers('/', ['upgrade', 'x-keep'], 2)).toEqual([null, 'yes']);
+        expect(await headers('/set', ['keep-alive', 'x-name', 'x-ok'], 1)).toEqual(['timeout=5', null, '1']);
+        expect(await headers('/set', ['keep-alive', 'x-name', 'x-ok'], 2)).toEqual([null, null, '1']);
     });
 });
 
@@ -1376,13 +1455,17 @@ describe('fastify 5: an answer that a hook refuses', () => {
         expect(res.headers.get('content-length')).toBe(String(res.text.length));
     });
 
-    it('nor does a header of the application that Node refuses end the process or the contract, or take the others with it', async () => {
-        const app = start();
+    it.each([undefined, 500])('nor does a header of the application that Node refuses end the process or the contract, or take the others with it (its own handler sets the status %s, then calls ours)', async (code) => {
+        const app = Fastify();
+        const handler = createApi().fastify.errorHandler(quiet);
+        app.setErrorHandler((error, request, reply) => { if (code) reply.code(code); handler(error, request, reply); });
         const headers = { 'access-control-allow-origin': '*', 'x-name': 'Łukasz', 'set-cookie': 'a=1' };
         app.get('/ok', async (_request, reply) => { reply.headers(headers); return {}; });
         // Node has then already noted that there is no body, or that it goes in chunks.
         app.get('/empty', async (_request, reply) => reply.code(204).headers(headers).send());
+        app.get('/empty/words', async (_request, reply) => { reply.raw.statusMessage = 'Deleted'; return reply.code(204).headers(headers).send(); });
         app.get('/chunks', async (_request, reply) => { reply.header('transfer-encoding', 'chunked').headers(headers); return {}; });
+        app.get('/list', async (_request, reply) => { reply.headers({ ...headers, 'set-cookie': ['a=1', undefined, 'b=Łódź'] as never }); return {}; });
         app.get('/error', async (_request, reply) => { reply.headers(headers); throw HttpError.notFound('No such order'); });
         app.get('/hook', { onSend: async (_request, reply) => { reply.headers(headers); } }, async () => { throw HttpError.notFound('No such order'); });
         app.get('/hook/chunks', { onSend: async (_request, reply) => { reply.header('transfer-encoding', 'chunked').headers(headers); } }, async () => { throw HttpError.notFound('No such order'); });
@@ -1393,7 +1476,9 @@ describe('fastify 5: an answer that a hook refuses', () => {
         for (const [url, status, message, cookies] of [
             ['/ok', 500, expect.any(String), 'a=1'],
             ['/empty', 500, expect.any(String), 'a=1'],
+            ...(code ? [] : [['/empty/words', 500, expect.any(String), 'a=1'] as const]), // otherwise nothing says any more that it was empty
             ['/chunks', 500, expect.any(String), 'a=1'],
+            ['/list', 500, expect.any(String), 'a=1'],
             ['/error', 404, 'No such order', 'a=1'],
             ['/hook', 404, 'No such order', 'a=1, a=1'], // it has run twice
             ['/hook/chunks', 404, 'No such order', 'a=1, a=1'],
@@ -1409,39 +1494,64 @@ describe('fastify 5: an answer that a hook refuses', () => {
 
     it('nor does a HEAD get a body, when Node has refused an answer or when somebody has renamed it to GET', async () => {
         const app = start();
-        app.get('/refused', { onSend: async (_request, reply) => { reply.header('x-name', 'Łukasz'); } }, async () => ({}));
+        for (const [url, status] of [['/refused', 200], ['/refused/renamed', 200], ['/refused/empty', 204]] as const) {
+            app.get(url, { onSend: async (_request, reply) => { reply.header('x-name', 'Łukasz'); } }, async (_request, reply) => reply.code(status).send({}));
+        }
         app.get('/orders/:id', async () => { throw HttpError.notFound('No such order'); });
         await app.ready();
         const port = await listen((req, res) => {
-            if (req.url === '/orders/renamed') req.method = 'GET'; // Node has already seen what it was
+            if (req.url?.endsWith('/renamed')) req.method = 'GET'; // Node has already seen what it was
             app.routing(req, res);
         });
         const socket = net.connect(port, '127.0.0.1');
         onTestFinished(() => { socket.destroy(); });
         let received = '';
         socket.on('data', (chunk) => { received += String(chunk); });
-        socket.write(['HEAD /refused', 'HEAD /orders/renamed', 'GET /orders/last'].map((line) => `${line} HTTP/1.1\r\nHost: a\r\n\r\n`).join(''));
+        socket.write(['HEAD /refused', 'HEAD /refused/renamed', 'HEAD /refused/empty', 'HEAD /orders/renamed', 'GET /orders/last'].map((line) => `${line} HTTP/1.1\r\nHost: a\r\n\r\n`).join(''));
         await vi.waitFor(() => { expect(received).toContain('No such order'); });
         const parts = received.split('\r\n\r\n');
-        expect(parts.map((part) => part.split(' ', 2).join(' '))).toEqual(['HTTP/1.1 500', 'HTTP/1.1 404', 'HTTP/1.1 404', expect.stringMatching(/^{/)]);
+        expect(parts.map((part) => part.split(' ', 2).join(' '))).toEqual(['HTTP/1.1 500', 'HTTP/1.1 500', 'HTTP/1.1 500', 'HTTP/1.1 404', 'HTTP/1.1 404', expect.stringMatching(/^{/)]);
     });
 
     it('and an error leaves without such a header, which is reported, also where a hook calls back and nobody would catch what Node throws', async () => {
         const onHookError = vi.fn();
         const app = Fastify();
+        const unreadable = Proxy.revocable([], {});
+        unreadable.revoke();
         app.setErrorHandler(createApi({ onHookError }).fastify.errorHandler(quiet));
         app.addHook('onSend', (_request, _reply, payload, done) => { setImmediate(done, null, payload); });
         app.get('/', async (_request, reply) => {
-            reply.headers({ 'access-control-allow-origin': '*', 'x-name': 'Łukasz', 'x user': '1', 'x-query': Object.create(null), 'x-id': Symbol('7') as never, link: ['</a>', '</Ł>'], 'set-cookie': ['a=1', 'b=2'], age: 7 });
+            reply.headers({ 'access-control-allow-origin': '*', 'x-name': 'Łukasz', 'x user': '1', 'x-query': Object.create(null), 'x-id': Symbol('7') as never, 'x-list': [undefined, 'Ł'] as never, 'x-proxy': unreadable.proxy as never, link: ['</a>', '</Ł>'], 'set-cookie': ['a=1', undefined, 'b=2'] as never, age: 7 });
             throw HttpError.notFound('No such order');
         });
         const uncaught = watchUncaught();
         await app.ready();
         const res = await (await serve((req, res) => { app.routing(req, res); }))('/');
         expect(res).toMatchObject({ status: 404, json: { error: { message: 'No such order' } } });
-        expect(['access-control-allow-origin', 'x-name', 'x-query', 'link', 'set-cookie', 'age'].map((name) => res.headers.get(name))).toEqual(['*', null, null, null, 'a=1, b=2', '7']);
-        expect(onHookError.mock.calls).toEqual(['x-name', 'x user', 'x-query', 'x-id', 'link'].map((name) => ['headers', new TypeError(`Header "${name}" cannot be sent and was dropped`)]));
+        expect(['access-control-allow-origin', 'x-name', 'x-query', 'x-list', 'link', 'set-cookie', 'age'].map((name) => res.headers.get(name))).toEqual(['*', null, null, null, '</a>', 'a=1, b=2', '7']);
+        expect(onHookError.mock.calls).toEqual([
+            ...['x-name', 'x user', 'x-query', 'x-id', 'x-list', 'x-proxy'].map((name) => ['headers', new TypeError(`Header "${name}" cannot be sent and was dropped`)]),
+            ...['link', 'set-cookie'].map((name) => ['headers', new TypeError(`A value of header "${name}" cannot be sent and was dropped`)]),
+        ]);
         expect(uncaught.mock.calls).toEqual([]);
+    });
+
+    it('and `onHookError` hears once of a header that a hook adds to an error, a 404 of ours included', async () => {
+        const onHookError = vi.fn();
+        const { fastify } = createApi({ onHookError });
+        const app = Fastify();
+        app.setErrorHandler(fastify.errorHandler(quiet));
+        app.setNotFoundHandler(fastify.notFoundHandler(quiet));
+        app.addHook('onSend', async (_request, reply) => { reply.headers({ 'x-name': 'Łukasz', 'x-ok': '1' }); });
+        app.get('/', async () => { throw HttpError.notFound('No such order'); });
+        await app.ready();
+        const send = await serve((req, res) => { app.routing(req, res); });
+        for (const url of ['/', '/unknown']) {
+            onHookError.mockClear();
+            const res = await send(url);
+            expect([res.status, res.json.success, res.headers.get('x-ok')], url).toEqual([404, false, '1']);
+            expect(onHookError.mock.calls, url).toEqual([['headers', new TypeError('Header "x-name" cannot be sent and was dropped')]]);
+        }
     });
 
     it.each<[string, FastifyServerOptions, ((reply: FastifyReply) => void)?]>([
@@ -1484,6 +1594,13 @@ describe('fastify 5: an answer that a hook refuses', () => {
         await vi.waitFor(() => { expect(closed).toHaveBeenCalledTimes(1); });
         expect(raws).toHaveLength(4);
         expect(new Set(raws).size).toBe(1);
+    });
+
+    it('with the type that the error has chosen', async () => {
+        const app = start();
+        app.addHook('onSend', async () => { throw new Error('the store is down'); });
+        app.get('/', async () => { throw new HttpError(409, { headers: { 'Content-Type': 'application/vnd.api+json' } }); });
+        expect((await app.inject('/')).headers['content-type']).toBe('application/vnd.api+json');
     });
 
     it('and a hook gets back what it has taken for each answer, in the callback of `end()`', async () => {
@@ -1530,13 +1647,25 @@ describe('fastify 5: an answer that a hook refuses', () => {
         await vi.waitFor(() => { expect(seen).toEqual([head, all, all]); });
     });
 
-    it('and what nobody can write is cut: a `statusMessage` that Node refuses', async () => {
-        const app = start();
-        app.get('/', async (_request, reply) => { reply.raw.statusMessage = 'Zamówienie przyjęte'; return {}; });
+    it('and what nobody can write is cut: a `statusMessage` that Node refuses, a head that a hook has sent past us', async () => {
+        const onHookError = vi.fn();
+        const app = Fastify();
+        app.setErrorHandler(createApi({ onHookError }).fastify.errorHandler(quiet));
+        app.get('/words', async (_request, reply) => { reply.raw.statusMessage = 'Zamówienie przyjęte'; return {}; });
+        const onSend = async (_request: unknown, { raw }: FastifyReply, payload: unknown) => {
+            if (!String(payload).includes('A hook failed')) throw new Error('the store is down');
+            Reflect.apply(http.ServerResponse.prototype.writeHead, raw, [200]);
+            Reflect.apply(http.ServerResponse.prototype.write, raw, ['half']);
+            return payload;
+        };
+        app.get('/begun', { onSend }, async () => { throw HttpError.notFound('No such order'); });
         const uncaught = watchUncaught();
         await app.ready();
         const send = await serve((req, res) => { app.routing(req, res); });
-        await expect(send('/', { signal: AbortSignal.timeout(10_000) })).rejects.toThrow('fetch failed');
+        await expect(send('/words', { signal: AbortSignal.timeout(10_000) })).rejects.toThrow('fetch failed');
+        expect(onHookError.mock.calls).toEqual([['headers', expect.objectContaining({ code: 'ERR_INVALID_CHAR' })]]);
+        await expect(send('/begun', { signal: AbortSignal.timeout(10_000) })).rejects.toThrow(/terminated|fetch failed/);
+        expect(onHookError).toHaveBeenCalledTimes(1);
         expect(uncaught.mock.calls).toEqual([]);
     });
 });

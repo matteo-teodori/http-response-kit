@@ -35,7 +35,7 @@ export interface KoaLikeContext {
     respond?: boolean | undefined;
     headers?: Record<string, unknown>;
     request?: { headers?: Record<string, unknown> };
-    response?: { get(name: string): unknown };
+    response?: { get(name: string): unknown; headers?: Record<string, unknown> };
     req?: { aborted?: boolean; socket?: { destroyed?: boolean }; httpVersionMajor?: number };
     res?: { writableEnded?: boolean; destroy?(error?: Error): unknown };
     app?: { emit?(event: string, ...args: any[]): unknown };
@@ -59,6 +59,9 @@ export function koaErrorHandler(options: AdapterOptions = {}) {
                 aborted: ctx.req?.aborted || ctx.req?.socket?.destroyed,
                 isHttp2,
                 getHeader: (name) => ctx.response?.get(name),
+                // In HTTP/2 Node looks at some only when the answer leaves, and Koa then sends a 500 of its own.
+                getHeaders: () => (isHttp2 && !ctx.headerSent ? ctx.response?.headers ?? {} : {}),
+                setHeader: (name, value) => ctx.set(name, value),
                 removeHeader: (name) => ctx.remove?.(name),
                 // co-body's mark on a body that does not parse. A SyntaxError with a status proves
                 // nothing by itself: superagent makes one of an upstream's answer.
@@ -77,6 +80,9 @@ export function koaErrorHandler(options: AdapterOptions = {}) {
             }
 
             ctx.respond = true; // a handler that took over the raw response did not answer
+            // The type of the answer that was not given. Koa 3 reads it while it takes our body, and fails on a list, such as
+            // what `headers.raw()` of node-fetch gives.
+            ctx.remove?.('Content-Type');
             ctx.status = payload.status;
             // The text, for the `null` that a transformer can return: of the value itself Koa makes a 204.
             ctx.body = payload.body ?? 'null';
