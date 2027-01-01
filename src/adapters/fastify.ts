@@ -316,8 +316,8 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
  * Fastify error handler. Converts every error into a consistent JSON (or RFC 9457)
  * body. Requests that do not match their schema get structured `error.errors`, with
  * the same 422 as `HttpError.validation()`; `validationStatus: 400` gives the
- * traditional Bad Request. The errors of Fastify, of its plugins and of @fastify/error
- * keep their status.
+ * traditional Bad Request. The errors of Fastify and of @fastify/error, which most of
+ * its plugins use, keep their status.
  */
 export function fastifyErrorHandler(options: AdapterOptions = {}) {
     return (error: unknown, request: FastifyLikeRequest, reply: FastifyLikeReply): void => {

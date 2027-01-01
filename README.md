@@ -362,8 +362,9 @@ throws a plain `SyntaxError`, the same that an upstream's answer gives. `validat
 answers with the 400.
 
 Some middleware puts a bare `status` on its errors, exactly like an SDK (`express-jwt`,
-`express-oauth2-jwt-bearer`, `express-openapi-validator`), or none (`multer`). One line
-before the error handler tells them apart:
+`express-oauth2-jwt-bearer`, `express-openapi-validator`; on Fastify `@fastify/http-proxy` and
+`@fastify/express`, for a URL that they refuse), or none (`multer`). One line before the error
+handler, or in the function that you give to `setErrorHandler()`, tells them apart:
 
 ```typescript
 import type { NextFunction, Request, Response } from 'express';
