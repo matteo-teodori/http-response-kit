@@ -1128,6 +1128,32 @@ describe('fastify 5: an answer that a hook refuses', () => {
         }
     });
 
+    it.each([1, 99])('the first one, also where Fastify asks us again: the hook fails %i times', async (times) => {
+        const onError = vi.fn();
+        const lines: string[] = [];
+        const app = start({ onError }, { logger: { stream: { write: (line: string) => { lines.push(line); } } } });
+        let failures = 0;
+        app.addHook('onSend', async () => { if (failures-- > 0) throw Object.assign(new Error('the store refuses'), { statusCode: 403 }); });
+        app.setNotFoundHandler(createApi().fastify.notFoundHandler(quiet));
+        await app.register(async (plugin) => {
+            plugin.setErrorHandler(createApi().fastify.errorHandler(quiet));
+            plugin.get('/plugin', async () => { throw new HttpError(429, { message: 'Slow down', retryAfter: 7, headers: { ETag: '"v2"' } }); });
+        });
+        for (const [url, statusCode, message, headers] of [
+            ['/plugin', 429, 'Slow down', { 'retry-after': '7', etag: '"v2"' }],
+            ['/nope', 404, 'Route GET /nope not found', {}],
+        ] as const) {
+            failures = times;
+            const res = await app.inject(url);
+            expect(res, url).toMatchObject({ statusCode, headers });
+            expect(res.json(), url).toMatchObject({ status_code: statusCode, error: { message } });
+            expect(onError, url).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'the store refuses' }), expect.any(String));
+            onError.mockClear();
+        }
+        // What Fastify logs of what we have told it
+        expect(lines.join('')).toContain('A hook failed: the store refuses');
+    });
+
     it('also when the hook has put into our own body what JSON cannot carry', async () => {
         const app = start();
         // The schema of a route can carry a BigInt. Our answer does not pass through it.

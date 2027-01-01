@@ -182,6 +182,9 @@ function takeBack(reply: FastifyLikeReply, headers: unknown, before: Record<stri
  */
 const hookFailed = (cause: unknown): Error => new Error('A hook failed', { cause });
 
+/** The replies that have an answer of ours on its way */
+const onTheWay = new WeakSet<FastifyLikeReply>();
+
 /** Sends the error, whoever found it */
 function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeReply, options: AdapterOptions): void {
     const { raw, send } = reply;
@@ -200,7 +203,7 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         status: (foreign) => statusOf(reply, foreign),
         getHeader: (name) => reply.getHeader?.(name),
         removeHeader: (name) => {
-            if (hasBegun === true) return;
+            if (hasBegun === true || onTheWay.has(reply)) return;
             reply.removeHeader?.(name);
             // For a stream that fails before its first byte Fastify has already moved them there, and
             // before 5.12 it does not remove them from there.
@@ -216,6 +219,13 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
         // With the request, as Fastify does: where only errors are logged, nothing else names the route.
         log: (err) => request.log?.error({ req: request, err }, err.message),
     }, options);
+
+    // A hook has failed on an answer of ours, and Fastify asks us again: after a 404 of ours, or where a plugin and the
+    // root both have our handler. That answer stays.
+    if (onTheWay.has(reply)) {
+        reply.send(error);
+        return;
+    }
 
     // An error added to what has left would make a corrupt body that looks complete: cut it, unless it has ended. (In
     // HTTP/2 that takes an error.) Not for a second answer, whose headers Fastify could not write: the first one is fine.
@@ -244,13 +254,12 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
     if (raw?.writeHead) { // not in the mock of a unit test, which looks at its own `send`
         // The one that a stream, or Express, has left there with the answer that was not given. Below it would pass for ours.
         if (hasBegun === false) raw.removeHeader('content-type');
-        let isOnTheWay = false;
         reply.send = (body) => {
             // A hook can fail with any value, such as the plain object of a database client. When our answer is on its way,
             // that is what comes without a content type, because Fastify has taken ours away, or with headers of its own.
             const isFailure = isError(body) ||
-                (isOnTheWay && (Object(body).headers !== undefined || reply.getHeader?.('content-type') === undefined));
-            isOnTheWay = true;
+                (onTheWay.has(reply) && (Object(body).headers !== undefined || reply.getHeader?.('content-type') === undefined));
+            onTheWay.add(reply);
             if (isFailure && !raw.headersSent) {
                 reply.status(payload.status);
                 takeBack(reply, Object(body).headers, before);
