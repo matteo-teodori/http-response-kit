@@ -22,7 +22,7 @@
 import { HttpError, isError } from '../errors/HttpError';
 import { claimedStatus, type ForeignError } from '../errors/own-status';
 import { limitIssues, MAX_VALIDATION_ERRORS } from '../errors/validation';
-import { buildErrorPayload, extractRequestId, routeNotFound, type AdapterOptions } from './shared';
+import { ABANDONED_HEADERS, buildErrorPayload, extractRequestId, routeNotFound, type AdapterOptions } from './shared';
 
 export type { AdapterOptions };
 
@@ -160,6 +160,28 @@ function replaceAnswer(raw: NonNullable<FastifyLikeReply['raw']>, write: () => v
     Object.assign(raw, nothing, { end });
 }
 
+/** The headers of the reply as they are now. Without a prototype: one can be called `constructor`. */
+const headersOf = (reply: FastifyLikeReply): Record<string, any> => ({ __proto__: null, ...reply.getHeaders?.() });
+
+/** A hook can fail with the answer of another service, and Fastify copies its `headers` onto the reply: takes them back. */
+function takeBack(reply: FastifyLikeReply, headers: unknown, before: Record<string, any>): void {
+    for (const [key, value] of Object.entries(Object(headers) as object)) {
+        const name = key.toLowerCase();
+        // A cookie went next to the others, anything else took the place of what was there.
+        const rest = name === 'set-cookie'
+            ? [reply.getHeader?.(name) ?? []].flat().filter((cookie) => ![value].flat().includes(cookie))
+            : before[name];
+        reply.removeHeader?.(name);
+        if (rest !== undefined) reply.header(name, rest);
+    }
+}
+
+/**
+ * What Fastify is told when a hook has failed. An Error, because it takes anything else for a payload, and ends the
+ * process when that fails too. Without the text of the failure, which a hook could put into a header.
+ */
+const hookFailed = (cause: unknown): Error => new Error('A hook failed', { cause });
+
 /** Sends the error, whoever found it */
 function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeReply, options: AdapterOptions): void {
     const { raw, send } = reply;
@@ -217,7 +239,7 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
     // from there on is ours, as it is now, because a `preSerialization` hook can add what JSON cannot carry.
     // It is not written at once, because Fastify has to reach its last step. A handler that does not return
     // its `reply.send()` has two answers on the way, and the second one to fail would end the process.
-    const headers = reply.getHeaders?.();
+    const before = headersOf(reply);
     const text = serialize(payload.body);
     if (raw?.writeHead) { // not in the mock of a unit test, which looks at its own `send`
         // The one that a stream, or Express, has left there with the answer that was not given. Below it would pass for ours.
@@ -230,8 +252,18 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
                 (isOnTheWay && (Object(body).headers !== undefined || reply.getHeader?.('content-type') === undefined));
             isOnTheWay = true;
             if (isFailure && !raw.headersSent) {
+                reply.status(payload.status);
+                takeBack(reply, Object(body).headers, before);
+                const said = headersOf(reply);
                 replaceAnswer(raw, () => {
-                    // What is there by now belongs to the text of the failure, or is in `headers` too.
+                    // With what the hooks have added, such as a cookie. They run once more, on the text that Fastify makes of
+                    // the failure: what describes a body is then about that one, and what they said of ours counts more.
+                    const headers = headersOf(reply);
+                    for (const name of Object.keys(headers)) {
+                        if (name === 'set-cookie') continue; // the hooks add to these
+                        headers[name] = ABANDONED_HEADERS.includes(name) ? before[name] : said[name] ?? headers[name];
+                        if (headers[name] === undefined) delete headers[name];
+                    }
                     raw.getHeaderNames?.().forEach((name) => raw.removeHeader(name));
                     const own = { 'content-type': payload.contentType, 'content-length': new TextEncoder().encode(text).length };
                     try {
@@ -243,8 +275,7 @@ function answer(error: unknown, request: FastifyLikeRequest, reply: FastifyLikeR
                     raw.end?.(text);
                 });
             }
-            // As an Error: Fastify takes anything else for a payload, and ends the process when that fails too.
-            return send.call(reply, isFailure && !(body instanceof Error) ? new Error('A hook failed') : body);
+            return send.call(reply, isFailure ? hookFailed(body) : body);
         };
     }
     reply.send(payload.body);

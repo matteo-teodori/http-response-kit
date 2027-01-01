@@ -136,7 +136,7 @@ function delayOf(error: HttpError, exchange: Exchange): number | Date | undefine
 }
 
 /** What a handler says about the answer that it then fails to give */
-const ABANDONED_HEADERS = [
+export const ABANDONED_HEADERS = [
     'content-encoding', 'content-length', 'transfer-encoding', 'trailer', 'content-disposition', 'etag', 'last-modified',
     'content-digest', 'repr-digest', 'digest', 'content-md5',
     // To the server in front. nginx and lighttpd obey whatever the status is: a 403 would deliver the file.

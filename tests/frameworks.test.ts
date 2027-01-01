@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Request, Response } from 'express';
+import { createHash } from 'node:crypto';
 import diagnostics from 'node:diagnostics_channel';
 import http, { type RequestListener } from 'node:http';
 import http2 from 'node:http2';
@@ -17,7 +18,7 @@ import rateLimit from '@fastify/rate-limit';
 import { bodyParser } from '@koa/bodyparser';
 import express from 'express';
 import createError from 'http-errors';
-import Fastify, { type FastifyServerOptions, type onSendAsyncHookHandler, type onSendHookHandler } from 'fastify';
+import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions, type onSendAsyncHookHandler, type onSendHookHandler } from 'fastify';
 import { Hono } from 'hono';
 import { bearerAuth } from 'hono/bearer-auth';
 import { bodyLimit } from 'hono/body-limit';
@@ -1094,6 +1095,39 @@ describe('fastify 5: an answer that a hook refuses', () => {
         }
     });
 
+    const theirs = { 'X-Store': 'secret', 'Set-Cookie': ['store=secret'], Vary: 'secret', 'Content-Type': 'text/html', constructor: 'secret' };
+    it.each<[string, () => unknown]>([
+        ['an Error', () => new Error('secret store')],
+        ['an Error with the answer of a service', () => Object.assign(new Error('secret store'), { statusCode: 503, headers: theirs })],
+        ['the answer of a service', () => ({ status: 503, headers: theirs, data: 'secret store' })],
+    ])('with what the other hooks say of it, such as a cookie, and nothing that the failure brings: %s', async (_what, failure) => {
+        const sign = (text: unknown) => createHash('sha256').update(String(text)).digest('hex');
+        const fail = async () => { throw failure(); };
+        const app = start();
+        app.addHook('onRequest', async (_request, reply) => { reply.headers({ vary: 'Origin', 'x-internal': 'secret' }); });
+        app.addHook('onSend', async (_request, reply, payload) => {
+            // `reply.clearCookie()` of @fastify/cookie, a signature, a header that is not for the client.
+            reply.headers({ 'set-cookie': 'token=; Max-Age=0', 'x-signature': sign(payload), 'x-status': String(reply.statusCode), 'last-modified': 'now' }).removeHeader('x-internal');
+            const { message } = JSON.parse(String(payload));
+            if (message) reply.header('x-message', message);
+        });
+        const handler = async ({ url }: FastifyRequest, reply: FastifyReply) => {
+            reply.header('set-cookie', url === '/onSend' ? ['a=1', 'b=2'] : 'a=1');
+            throw new HttpError(412, { message: 'It has changed', headers: { ETag: '"v2"' } });
+        };
+        app.get('/onSend', { onSend: fail }, handler);
+        app.get('/preSerialization', { preSerialization: fail }, handler);
+        for (const url of ['/onSend', '/preSerialization']) {
+            const res = await app.inject(url);
+            expect(res, url).toMatchObject({ statusCode: 412, headers: { vary: 'Origin', etag: '"v2"', 'x-status': '412' } });
+            expect(res.json().error.message).toBe('It has changed');
+            expect(new Set(res.headers['set-cookie'])).toEqual(new Set([...(url === '/onSend' ? ['a=1', 'b=2'] : ['a=1']), 'token=; Max-Age=0']));
+            if (url === '/onSend') expect(res.headers['x-signature']).toBe(sign(res.payload));
+            for (const name of ['last-modified', 'constructor']) expect(Object.keys(res.headers), url).not.toContain(name);
+            expect(JSON.stringify(res.headers) + res.payload, url).not.toContain('secret');
+        }
+    });
+
     it('also when the hook has put into our own body what JSON cannot carry', async () => {
         const app = start();
         // The schema of a route can carry a BigInt. Our answer does not pass through it.
@@ -1175,7 +1209,7 @@ describe('fastify 5: an answer that a hook refuses', () => {
             if (payload === '{"id":1}') throw new Error('secret store');
             // What Fastify sends when the handler has not returned its `reply.send()`, and then the text of its failure.
             if (payload === undefined) { await begun.opened; setImmediate(failed.open); throw new Error('secret store'); }
-            if (String(payload).includes('secret')) { await done.opened; return payload; }
+            if (String(payload).includes('A hook failed')) { await done.opened; return payload; }
             return Readable.from((async function* () { yield '{"ours":'; begun.open(); await failed.opened; yield 'true}'; setImmediate(done.open); })());
         });
         app.get('/', async (_request, reply) => { reply.send({ id: 1 }); });
