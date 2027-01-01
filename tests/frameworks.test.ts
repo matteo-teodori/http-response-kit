@@ -1013,15 +1013,67 @@ describe('over HTTP/2', () => {
         expect(unhandled).not.toHaveBeenCalled();
     });
 
-    it('fastify 5: an answer that fails after ours does not cut it', async () => {
-        const app = Fastify({ http2: true });
-        app.setErrorHandler(createApi().fastify.errorHandler(quiet));
-        app.addHook('onSend', async () => { await settle(); throw new Error('the store is down'); });
-        app.get('/', async (_request, reply) => { reply.send({ id: 1 }); }); // without `return` there are two
-        await app.ready();
-        const { status, text, code } = await ask(app.server);
-        expect([status, JSON.parse(text).status_code, code]).toEqual([500, 500, http2.constants.NGHTTP2_NO_ERROR]);
-        expect(unhandled).not.toHaveBeenCalled();
+    it.each<[string, 'onRequest' | 'onSend', (reply: FastifyReply) => void]>([
+        ['as express-session, whose last byte waits for the store', 'onRequest', ({ raw }) => {
+            const { write, end } = raw;
+            raw.end = ((text: string) => { write.call(raw, text.slice(0, -1), 'utf8'); setImmediate(() => { end.call(raw, text.slice(-1), 'utf8'); }); return raw; }) as typeof end;
+        }],
+        ['its `end()`, which it calls later', 'onRequest', ({ raw }) => {
+            const { end } = raw;
+            raw.end = ((text: string) => { setImmediate(() => { end.call(raw, text, 'utf8'); }); return raw; }) as typeof end;
+        }],
+        ['its `end()`, which it puts back and calls later', 'onRequest', (reply) => {
+            const { end } = reply.raw;
+            reply.raw.end = ((text: string) => { reply.raw.end = end; setImmediate(() => { reply.raw.end(text); }); return reply.raw; }) as typeof end;
+        }],
+        ['all of it, until its cache has the answer', 'onRequest', (reply) => {
+            const { writeHead, end } = reply.raw;
+            let status = 0;
+            reply.raw.writeHead = ((code: number) => { status = code; return reply.raw; }) as typeof writeHead;
+            reply.raw.end = ((text: string) => {
+                Object.assign(reply.raw, { writeHead, end });
+                setImmediate(() => { reply.raw.writeHead(status).end(text); });
+                return reply.raw;
+            }) as typeof end;
+        }],
+        ['its `end()`, on every answer', 'onSend', (reply) => {
+            const { end } = reply.raw;
+            reply.raw.end = function (this: http.ServerResponse, text: string) { return end.call(this, text, 'utf8'); } as typeof end;
+        }],
+        ['its `end()`, on every answer, which it puts back first', 'onSend', (reply) => {
+            const { end } = reply.raw;
+            reply.raw.end = ((text: string) => { reply.raw.end = end; return reply.raw.end(text); }) as typeof end;
+        }],
+        ['its `writeHead()`, on every answer, as the package `on-headers`', 'onSend', (reply) => {
+            const { writeHead } = reply.raw;
+            reply.raw.writeHead = function (this: http.ServerResponse, ...args: [number]) { this.setHeader('X-Time', '1'); return writeHead.apply(this, args); } as typeof writeHead;
+        }],
+    ])('fastify 5: an answer is whole where the response has been wrapped, also when a hook fails: %s', async (how, hook, wrap) => {
+        const closed = vi.fn();
+        const start = async (options: object) => {
+            const app = Fastify(options);
+            app.setErrorHandler(createApi().fastify.errorHandler(quiet));
+            app.addHook('onRequest', async (_request, { raw }) => { raw.on('close', closed); });
+            app.addHook(hook as 'onSend', async (_request, reply) => { wrap(reply); });
+            app.addHook('onSend', async () => { throw new Error('the store is down'); });
+            app.get('/', async () => { throw HttpError.notFound('No such order'); });
+            await app.ready();
+            return app;
+        };
+        const ours = { status_code: 404, error: { message: 'No such order' } };
+        const { status, text, code } = await ask((await start({ http2: true })).server as unknown as http2.Http2Server);
+        expect([status, code]).toEqual([404, http2.constants.NGHTTP2_NO_ERROR]);
+        expect(JSON.parse(text)).toMatchObject(ours);
+        const app = await start({});
+        expect((await app.inject('/')).json()).toMatchObject(ours);
+        // Twice on one connection: the next answer has to wait until this one is over.
+        const send = await serve((req, res) => { app.routing(req, res); });
+        for (const _time of [1, 2]) {
+            const res = await send('/', { signal: AbortSignal.timeout(5000) });
+            expect(res).toMatchObject({ status: 404, json: ours });
+            expect(res.headers.get('x-time')).toBe(how.includes('on-headers') ? '1' : null);
+        }
+        await vi.waitFor(() => { expect(closed).toHaveBeenCalledTimes(4); });
     });
 
     it('fastify 5: half an answer does not look whole', async () => {
@@ -1135,6 +1187,25 @@ describe('fastify 5: an answer that a hook refuses', () => {
             if (url === '/onSend') expect(res.headers['x-signature']).toBe(sign(res.payload));
             for (const name of ['last-modified', 'constructor']) expect(Object.keys(res.headers), url).not.toContain(name);
             expect(JSON.stringify(res.headers) + res.payload, url).not.toContain('secret');
+        }
+    });
+
+    it('with what only the response of Node has: the headers of @fastify/helmet, the cookie of a middleware', async () => {
+        const startWith = async (...hooks: onSendAsyncHookHandler[]) => {
+            const app = start();
+            app.setNotFoundHandler(createApi().fastify.notFoundHandler(quiet));
+            app.addHook('onRequest', async (_request, { raw }) => { raw.setHeader('X-Frame-Options', 'DENY').setHeader('Set-Cookie', 'csrf=ours'); });
+            for (const hook of hooks) app.addHook('onSend', hook);
+            app.get('/error', async () => { throw HttpError.unauthorized(); });
+            app.get('/redirect', async (_request, reply) => reply.redirect('/users/Łukasz'));
+            await app.ready();
+            return serve((req, res) => { app.routing(req, res); });
+        };
+        const failing = await startWith(async () => { throw Object.assign(new Error('the store refuses'), { headers: { 'Set-Cookie': 'lb=secret' } }); });
+        const healthy = await startWith(); // Node refuses that address: no hook has to fail
+        for (const [send, url, status] of [[failing, '/nope', 404], [failing, '/error', 401], [healthy, '/redirect', 500]] as const) {
+            const res = await send(url, { redirect: 'manual' });
+            expect([res.status, res.json.status_code, res.headers.get('x-frame-options'), res.headers.getSetCookie()], url).toEqual([status, status, 'DENY', ['csrf=ours']]);
         }
     });
 
@@ -1282,18 +1353,69 @@ describe('fastify 5: an answer that a hook refuses', () => {
         expect(res.headers.get('content-length')).toBe(String(res.text.length));
     });
 
-    it('nor does a header of the application that Node refuses end the process or the contract', async () => {
+    it('nor does a header of the application that Node refuses end the process or the contract, or take the others with it', async () => {
         const app = start();
-        app.get('/ok', async (_request, reply) => { reply.header('x-name', 'Łukasz'); return {}; });
-        app.get('/error', async (_request, reply) => { reply.header('x-name', 'Łukasz'); throw HttpError.notFound('No such order'); });
+        const headers = { 'access-control-allow-origin': '*', 'x-name': 'Łukasz', 'set-cookie': 'a=1' };
+        app.get('/ok', async (_request, reply) => { reply.headers(headers); return {}; });
+        app.get('/error', async (_request, reply) => { reply.headers(headers); throw HttpError.notFound('No such order'); });
+        app.get('/hook', { onSend: async (_request, reply) => { reply.headers(headers); } }, async () => { throw HttpError.notFound('No such order'); });
         const unhandled = vi.fn();
         process.on('unhandledRejection', unhandled);
         await app.ready();
         const send = await serve((req, res) => { app.routing(req, res); });
-        expect(await send('/ok')).toMatchObject({ status: 500, json: { success: false, status_code: 500 } });
-        expect(await send('/error')).toMatchObject({ status: 404, json: { error: { message: 'No such order' } } });
+        for (const [url, status, message, cookies] of [
+            ['/ok', 500, expect.any(String), 'a=1'],
+            ['/error', 404, 'No such order', 'a=1'],
+            ['/hook', 404, 'No such order', 'a=1, a=1'], // it has run twice
+        ] as const) {
+            const res = await send(url);
+            expect(res, url).toMatchObject({ status, json: { success: false, status_code: status, error: { message } } });
+            expect(['access-control-allow-origin', 'x-name', 'set-cookie'].map((name) => res.headers.get(name)), url).toEqual(['*', null, cookies]);
+        }
         process.off('unhandledRejection', unhandled);
         expect(unhandled).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, FastifyServerOptions, ((reply: FastifyReply) => void)?]>([
+        ['Fastify', { handlerTimeout: 50 }],
+        ['the application', {}, (reply) => { setTimeout(() => { reply.raw.destroy(); }, 50); }],
+        ['the application, which says why', {}, (reply) => { setTimeout(() => { reply.raw.destroy(new Error('too slow')); }, 50); }],
+    ])('and a time limit still cuts the one that a middleware never ends: that of %s', async (_whose, options, limit) => {
+        const app = start(quiet, options);
+        app.addHook('onRequest', async (_request, reply) => {
+            reply.raw.end = () => reply.raw; // it waits for a store that does not answer
+            limit?.(reply);
+        });
+        app.addHook('onSend', async () => { throw new Error('the store is down'); });
+        app.get('/', async () => ({}));
+        await app.ready();
+        const send = await serve((req, res) => { app.routing(req, res); });
+        await expect(send('/', { signal: AbortSignal.timeout(5000) })).rejects.toThrow(/terminated|fetch failed/);
+    });
+
+    it('as it is, while `reply.raw` is still the response for the hooks that run on the text of the failure', async () => {
+        const app = start({ ...quiet, problem: true });
+        const raws: unknown[] = [];
+        const closed = vi.fn();
+        // What a plugin keeps for a request can be under `reply.raw`: it has to find it again, to give back a connection.
+        for (const hook of ['onRequest', 'onSend', 'onResponse'] as const) app.addHook(hook as 'onSend', async (_request, { raw }) => { raws.push(raw); });
+        app.addHook('onSend', async (_request, { raw }, payload) => {
+            if (!String(payload).includes('A hook failed')) throw new Error('secret store');
+            raw.setHeader('X-Hook', 'yes').on('close', closed);
+            raw.statusMessage = 'Not Here';
+            raw.statusCode = 200;
+            raw.writeHead(200).write('by hand'); // what it writes there is not for the client
+            return payload;
+        });
+        app.get('/', async () => { throw HttpError.notFound('No such order'); });
+        await app.ready();
+        const port = await listen((req, res) => { app.routing(req, res); });
+        const res = await fetch(`http://127.0.0.1:${port}`);
+        expect([res.status, res.statusText, res.headers.get('x-hook'), res.headers.get('content-type')]).toEqual([404, 'Not Here', 'yes', 'application/problem+json']);
+        expect(await res.json()).toMatchObject({ status: 404, detail: 'No such order' });
+        await vi.waitFor(() => { expect(closed).toHaveBeenCalledTimes(1); });
+        expect(raws).toHaveLength(4);
+        expect(new Set(raws).size).toBe(1);
     });
 
     it('and what nobody can write is cut: a `statusMessage` that Node refuses', async () => {
@@ -1404,6 +1526,24 @@ describe('fastify 5: an error that comes when the answer has begun', () => {
         const send = await serve((req, res) => { app.routing(req, res); });
         expect((await send('/sent')).text).toHaveLength(20_000_000);
         expect((await send('/by-hand')).text).toHaveLength(20_000_001);
+    });
+
+    it('nor writes after its end: with a trailer Fastify writes a text before it ends the answer', async () => {
+        const ended = gate();
+        const app = start((_request, _reply, payload, done) => {
+            if (payload !== undefined) done(null, payload);
+            else void ended.opened.then(() => { done(null, 'nothing'); }); // for the second one
+        });
+        const big = 'x'.repeat(20_000_000);
+        app.get('/', async (_request, reply) => {
+            reply.trailer('x-sum', async () => '1').raw.write('x');
+            setImmediate(() => { reply.raw.end(big); ended.open(); });
+            return {};
+        });
+        const uncaught = watchUncaught();
+        await app.ready();
+        expect((await (await serve((req, res) => { app.routing(req, res); }))('/')).text).toHaveLength(20_000_001);
+        expect(uncaught.mock.calls).toEqual([]);
     });
 });
 

@@ -74,6 +74,7 @@ The text of an error that declares itself a 4xx, or public with `expose: true`, 
 - The headers of the answer that was not given are removed: `Content-Encoding`, `Transfer-Encoding`, `Trailer`, `Content-Disposition`, `Content-Range` (not that of a 416, `bytes */1234`), `ETag`, `Last-Modified`, the digests of the body, `X-Accel-Redirect`, `X-Sendfile` and `X-LiteSpeed-Location`.
 - So is what says for how long that answer may be kept, unless it only forbids that: `Cache-Control`, `Expires`, the `*-Cache-Control` of CDNs and of LiteSpeed, `Surrogate-Control`, `Edge-Control` and `X-Accel-Expires`.
 - On Hono a header of the error takes the place of the one set before, cookies included, also behind a middleware such as `cors()`, where the old one stayed.
+- On Fastify a header of yours that Node refuses, such as a `Location` with a `Ł`, no longer takes the cookies and the CORS headers with it: the error that follows has them.
 - On Koa 2 the problem format has its media type, `application/problem+json`. On Fastify it no longer has a `charset`, which JSON does not define.
 
 ### Logs that change
